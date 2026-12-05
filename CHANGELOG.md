@@ -1,5 +1,11 @@
 # Changelog
 
+## v2.8.0 (2026-12-05) — Scanner Orchestration & Multi-Ecosystem SCA
+- **Unified `ScanContext` & Telemetry:** Added single-walk `ScanContext` with symlink skipping and lazy file caching, plus fault-isolated `ScannerResult` telemetry (`status`, `duration_ms`, `error`) in `engine.py` and JSON reports.
+- **Expanded SCA (`tomllib` + 9 Manifests + Monorepos):** Added stdlib `tomllib` parsing for `pyproject.toml`, `poetry.lock`, and `uv.lock`, plus parsers for `Pipfile.lock`, `yarn.lock`, `pnpm-lock.yaml`, and monorepo workspaces (`apps/*`, `packages/*`, `services/*`, `Modules/*`).
+- **XDG Atomic Cache:** Moved OSV cache to `$XDG_CACHE_HOME/seven-tech-amamn/osv_cache.json` with atomic writes and `0600` permissions.
+- **CI Wheel Smoke Test:** Added `init --with-ci` verification on the built wheel in `.github/workflows/ci.yml`.
+
 ## v2.7.0 (2026-12-05) — Deep Security Gate Hardening
 - **SSRF Complete Closure:** Routed `/.well-known/security.txt` through the SSRF-safe opener and pinned validated IPs across HTTP/HTTPS/TLS connections to prevent DNS rebinding.
 - **Zero-Leak UI Auth:** Removed token exposure from `GET /` HTML and export URLs; added `POST /api/auth/login` issuing `HttpOnly; SameSite=Strict` session cookies + `Origin` CSRF validation.

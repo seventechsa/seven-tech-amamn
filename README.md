@@ -3,7 +3,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-teal.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![Dependencies: Zero](https://img.shields.io/badge/Dependencies-Zero%20External-brightgreen.svg)](#installation)
-[![Version](https://img.shields.io/badge/Version-2.7.0-informational.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-2.8.0-informational.svg)](CHANGELOG.md)
 
 **Seven Tech Amamn** is a free, open-source, **privacy-first pre-release defensive security auditor** for web developers, security students, and engineering teams.
 

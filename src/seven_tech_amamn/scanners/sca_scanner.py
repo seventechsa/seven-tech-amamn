@@ -1,10 +1,17 @@
 import json
+import os
 import re
+import tempfile
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+
+try:
+    import tomllib  # Python 3.11+ stdlib
+except ModuleNotFoundError:  # pragma: no cover (Python 3.10 fallback)
+    tomllib = None  # type: ignore[assignment]
 
 from ..models import Finding
 
@@ -14,9 +21,16 @@ CACHE_TTL_SECONDS = 24 * 3600
 MAX_DETAIL_FETCHES = 40
 
 SEVERITY_RANK = {"Critical": 4, "High": 3, "Medium": 2, "Low": 1, "Info": 0}
+PIN_SPEC_RE = re.compile(r"^([A-Za-z0-9_.\-]+)(?:\[[^\]]+\])?\s*==\s*([A-Za-z0-9_.\-+]+)")
 
 
-def _parse_composer_lock(path: Path) -> List[Tuple[str, str, str, str]]:
+def get_default_cache_path() -> Path:
+    xdg = os.environ.get("XDG_CACHE_HOME")
+    base = Path(xdg) if xdg else (Path.home() / ".cache")
+    return base / "seven-tech-amamn" / "osv_cache.json"
+
+
+def _parse_composer_lock(path: Path, rel_label: str) -> List[Tuple[str, str, str, str]]:
     packages: List[Tuple[str, str, str, str]] = []
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -28,11 +42,11 @@ def _parse_composer_lock(path: Path) -> List[Tuple[str, str, str, str]]:
             name = pkg.get("name")
             version = (pkg.get("version") or "").lstrip("v")
             if name and version and not version.startswith("dev-"):
-                packages.append(("Packagist", name, version, path.name))
+                packages.append(("Packagist", name, version, rel_label))
     return packages
 
 
-def _parse_package_lock(path: Path) -> List[Tuple[str, str, str, str]]:
+def _parse_package_lock(path: Path, rel_label: str) -> List[Tuple[str, str, str, str]]:
     packages: List[Tuple[str, str, str, str]] = []
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -48,56 +62,193 @@ def _parse_package_lock(path: Path) -> List[Tuple[str, str, str, str]]:
             if not name and "node_modules/" in pkg_path:
                 name = pkg_path.split("node_modules/")[-1]
             if name and version:
-                packages.append(("npm", name, version, path.name))
+                packages.append(("npm", name, version, rel_label))
     elif "dependencies" in data and isinstance(data["dependencies"], dict):
         for name, meta in data["dependencies"].items():
             if isinstance(meta, dict) and meta.get("version"):
-                packages.append(("npm", name, meta["version"], path.name))
+                packages.append(("npm", name, meta["version"], rel_label))
     return packages
 
 
-def _parse_requirements_txt(path: Path) -> List[Tuple[str, str, str, str]]:
+def _parse_yarn_lock(path: Path, rel_label: str) -> List[Tuple[str, str, str, str]]:
+    """Parses Yarn v1 & Berry lockfiles."""
     packages: List[Tuple[str, str, str, str]] = []
     try:
         lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
     except OSError:
         return packages
 
-    pin_pattern = re.compile(r"^([A-Za-z0-9_.\-]+)\s*==\s*([A-Za-z0-9_.\-+]+)")
+    current_name: Optional[str] = None
+    for raw in lines:
+        if not raw or raw.startswith("#"):
+            continue
+        if not raw[0].isspace() and raw.endswith(":"):
+            header = raw[:-1].strip().strip('"').split(",")[0].strip().strip('"')
+            # Format: "@scope/pkg@^1.0.0" or "pkg@npm:^1.0.0"
+            at_idx = header.find("@", 1)
+            current_name = header[:at_idx] if at_idx > 0 else None
+        elif current_name and raw.strip().startswith("version"):
+            m = re.search(r'version[:\s]+"?([0-9A-Za-z_.\-+]+)"?', raw.strip())
+            if m:
+                packages.append(("npm", current_name, m.group(1), rel_label))
+                current_name = None
+    return packages
+
+
+def _parse_pnpm_lock(path: Path, rel_label: str) -> List[Tuple[str, str, str, str]]:
+    """Parses pnpm-lock.yaml packages section (v6 & v9 formats)."""
+    packages: List[Tuple[str, str, str, str]] = []
+    try:
+        lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+    except OSError:
+        return packages
+
+    in_packages = False
+    for raw in lines:
+        if not raw.strip() or raw.strip().startswith("#"):
+            continue
+        if not raw[0].isspace():
+            in_packages = raw.strip() == "packages:"
+            continue
+        if not in_packages:
+            continue
+        # Match "  /lodash@4.17.21:" or "  lodash@4.17.21:" or "  '@scope/pkg@1.2.3':"
+        m = re.match(r"^\s{2}['\"]?/?(@?[^@:\s'\"]+)@([0-9][0-9A-Za-z_.\-+]*)", raw)
+        if m:
+            packages.append(("npm", m.group(1), m.group(2), rel_label))
+    return packages
+
+
+def _parse_requirements_txt(path: Path, rel_label: str) -> List[Tuple[str, str, str, str]]:
+    packages: List[Tuple[str, str, str, str]] = []
+    try:
+        lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+    except OSError:
+        return packages
+
     for raw in lines:
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
-        match = pin_pattern.match(line)
+        match = PIN_SPEC_RE.match(line)
         if match:
-            packages.append(("PyPI", match.group(1), match.group(2), path.name))
+            packages.append(("PyPI", match.group(1), match.group(2), rel_label))
     return packages
 
 
-def _parse_pyproject_toml(path: Path) -> List[Tuple[str, str, str, str]]:
+def _parse_pyproject_toml(path: Path, rel_label: str) -> List[Tuple[str, str, str, str]]:
+    """Parses pyproject.toml using stdlib tomllib (PEP 621 & Poetry)."""
     packages: List[Tuple[str, str, str, str]] = []
     try:
-        text = path.read_text(encoding="utf-8", errors="ignore")
+        raw_bytes = path.read_bytes()
     except OSError:
         return packages
+
+    if tomllib is not None:
+        try:
+            data = tomllib.loads(raw_bytes.decode("utf-8"))
+        except Exception:
+            return packages
+
+        proj = data.get("project") or {}
+        specs: List[str] = list(proj.get("dependencies") or [])
+        for group_specs in (proj.get("optional-dependencies") or {}).values():
+            if isinstance(group_specs, list):
+                specs.extend(group_specs)
+        for spec in specs:
+            if isinstance(spec, str):
+                m = PIN_SPEC_RE.match(spec.strip())
+                if m:
+                    packages.append(("PyPI", m.group(1), m.group(2), rel_label))
+
+        poetry_deps = ((data.get("tool") or {}).get("poetry") or {}).get("dependencies") or {}
+        for name, val in poetry_deps.items():
+            if name.lower() == "python":
+                continue
+            ver_str = val if isinstance(val, str) else (val.get("version") if isinstance(val, dict) else "")
+            if isinstance(ver_str, str) and re.match(r"^=?=?[0-9][0-9A-Za-z_.\-+]*$", ver_str.strip()):
+                packages.append(("PyPI", name, ver_str.strip().lstrip("="), rel_label))
+        return packages
+
+    # Fallback for Python 3.10
+    text = raw_bytes.decode("utf-8", errors="ignore")
     for m in re.finditer(r"['\"]([A-Za-z0-9_.\-]+)\s*==\s*([A-Za-z0-9_.\-+]+)['\"]", text):
-        packages.append(("PyPI", m.group(1), m.group(2), path.name))
+        packages.append(("PyPI", m.group(1), m.group(2), rel_label))
     return packages
+
+
+def _parse_toml_lockfile(path: Path, rel_label: str) -> List[Tuple[str, str, str, str]]:
+    """Parses poetry.lock and uv.lock via stdlib tomllib."""
+    packages: List[Tuple[str, str, str, str]] = []
+    if tomllib is None:
+        return packages
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return packages
+
+    for pkg in data.get("package") or []:
+        if not isinstance(pkg, dict):
+            continue
+        name = pkg.get("name")
+        version = pkg.get("version")
+        if name and version:
+            packages.append(("PyPI", str(name), str(version), rel_label))
+    return packages
+
+
+def _parse_pipfile_lock(path: Path, rel_label: str) -> List[Tuple[str, str, str, str]]:
+    packages: List[Tuple[str, str, str, str]] = []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return packages
+
+    for section in ("default", "develop"):
+        sec = data.get(section) or {}
+        if not isinstance(sec, dict):
+            continue
+        for name, meta in sec.items():
+            if isinstance(meta, dict):
+                ver = str(meta.get("version") or "")
+                if ver.startswith("=="):
+                    packages.append(("PyPI", name, ver[2:], rel_label))
+    return packages
+
+
+MANIFEST_PARSERS = (
+    ("composer.lock", _parse_composer_lock),
+    ("package-lock.json", _parse_package_lock),
+    ("yarn.lock", _parse_yarn_lock),
+    ("pnpm-lock.yaml", _parse_pnpm_lock),
+    ("requirements.txt", _parse_requirements_txt),
+    ("pyproject.toml", _parse_pyproject_toml),
+    ("poetry.lock", _parse_toml_lockfile),
+    ("uv.lock", _parse_toml_lockfile),
+    ("Pipfile.lock", _parse_pipfile_lock),
+)
+
+MONOREPO_ROOTS = ("apps", "packages", "services", "Modules")
 
 
 def collect_dependencies(project_path: str) -> List[Tuple[str, str, str, str]]:
     root = Path(project_path).resolve()
     deps: List[Tuple[str, str, str, str]] = []
 
-    for fname, parser in (
-        ("composer.lock", _parse_composer_lock),
-        ("package-lock.json", _parse_package_lock),
-        ("requirements.txt", _parse_requirements_txt),
-        ("pyproject.toml", _parse_pyproject_toml),
-    ):
-        fpath = root / fname
-        if fpath.exists():
-            deps.extend(parser(fpath))
+    search_dirs: List[Path] = [root]
+    for mono in MONOREPO_ROOTS:
+        mono_dir = root / mono
+        if mono_dir.exists() and mono_dir.is_dir() and not mono_dir.is_symlink():
+            for child in sorted(mono_dir.iterdir()):
+                if child.is_dir() and not child.is_symlink():
+                    search_dirs.append(child)
+
+    for sdir in search_dirs:
+        for fname, parser in MANIFEST_PARSERS:
+            fpath = sdir / fname
+            if fpath.exists() and fpath.is_file() and not fpath.is_symlink():
+                rel_label = str(fpath.relative_to(root))
+                deps.extend(parser(fpath, rel_label))
 
     seen = set()
     unique: List[Tuple[str, str, str, str]] = []
@@ -118,9 +269,20 @@ def _load_cache(cache_path: Path) -> Dict[str, Any]:
         return {}
 
 
-def _save_cache(cache_path: Path, cache: Dict[str, Any]) -> None:
+def _save_cache_atomic(cache_path: Path, cache: Dict[str, Any]) -> None:
+    """Writes cache atomically with 0600 permissions inside XDG cache dir."""
     try:
-        cache_path.write_text(json.dumps(cache, ensure_ascii=False, indent=2), encoding="utf-8")
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(prefix=".osv_cache_", suffix=".tmp", dir=str(cache_path.parent))
+        try:
+            os.chmod(tmp_name, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(cache, fh, ensure_ascii=False, indent=2)
+            os.replace(tmp_name, cache_path)
+        except Exception:
+            if os.path.exists(tmp_name):
+                os.unlink(tmp_name)
+            raise
     except OSError:
         pass
 
@@ -167,7 +329,7 @@ def _get_vuln_detail(
 
     req = urllib.request.Request(
         OSV_VULN_URL.format(vuln_id=vuln_id),
-        headers={"User-Agent": "DefensiveLocalAuditor/2.1"},
+        headers={"User-Agent": "SevenTechAmamn/2.8"},
         method="GET",
     )
     try:
@@ -213,12 +375,7 @@ def scan_dependencies(
         )
         return findings
 
-    cache_path = (
-        Path(cache_file)
-        if cache_file
-        else (Path.home() / ".seven_tech_amamn" / "osv_cache.json")
-    )
-    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    cache_path = Path(cache_file) if cache_file else get_default_cache_path()
     cache = _load_cache(cache_path)
     fetch_budget = [MAX_DETAIL_FETCHES]
 
@@ -234,7 +391,7 @@ def scan_dependencies(
         req = urllib.request.Request(
             OSV_BATCH_URL,
             data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json", "User-Agent": "DefensiveLocalAuditor/2.1"},
+            headers={"Content-Type": "application/json", "User-Agent": "SevenTechAmamn/2.8"},
             method="POST",
         )
         try:
@@ -278,7 +435,6 @@ def scan_dependencies(
                 continue
 
             vuln_ids = [v.get("id", "UNKNOWN") for v in vulns]
-            # Fail-safe default: treat unverified vulnerabilities as High (never silently downgrade to Medium)
             top_sev: Optional[str] = None
             fixed_candidates: List[str] = []
 
@@ -314,5 +470,5 @@ def scan_dependencies(
                 )
             )
 
-    _save_cache(cache_path, cache)
+    _save_cache_atomic(cache_path, cache)
     return findings

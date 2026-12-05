@@ -25,9 +25,11 @@ jobs:
       - name: Verify Benchmark Accuracy (F1 = 1.0)
         run: PYTHONPATH=src python3 -m seven_tech_amamn.cli benchmark
 
-      - name: Build & Verify Wheel Package
+      - name: Build & Verify Wheel Package + init --with-ci Smoke Test
         run: |
           python3 -m pip install --upgrade pip build
           python3 -m build
           pip install dist/*.whl
           seven-tech-amamn doctor --offline
+          mkdir -p /tmp/amamn-smoke && seven-tech-amamn init --path /tmp/amamn-smoke --with-ci
+          test -f /tmp/amamn-smoke/.github/workflows/amamn-pr-gate.yml

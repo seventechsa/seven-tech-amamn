@@ -9,7 +9,7 @@ from .asvs_checklist import evaluate_asvs_checklist
 from .autofix import apply_proposals, generate_autofix_proposals
 from .baseline import filter_against_baseline, save_baseline
 from .benchmark import run_benchmark
-from .engine import run_all_scanners
+from .engine import run_all_scanners, run_audit_with_telemetry
 from .history_store import HistoryStore
 from .notifications import send_webhook_notification
 from .onboarding import init_project, run_doctor
@@ -230,7 +230,7 @@ def main(argv=None) -> None:
             sys.exit(1)
 
         try:
-            findings = run_all_scanners(
+            findings, telemetry = run_audit_with_telemetry(
                 target_url=args.url,
                 project_path=args.path,
                 offline=args.offline,
@@ -249,7 +249,13 @@ def main(argv=None) -> None:
         if args.baseline:
             findings, suppressed = filter_against_baseline(findings, args.baseline)
 
-        summary = build_summary(args.url, args.path, findings, suppressed)
+        summary = build_summary(
+            args.url,
+            args.path,
+            findings,
+            suppressed,
+            scanner_telemetry=[t.to_telemetry_dict() for t in telemetry],
+        )
 
         if args.record_history:
             HistoryStore(db_path=args.db_path).record_scan(summary)

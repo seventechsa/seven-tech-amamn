@@ -52,12 +52,13 @@ def build_summary(
     project_path: Optional[str],
     findings: List[Finding],
     suppressed_by_baseline: int = 0,
+    scanner_telemetry: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     severity_counts = Counter(f.severity for f in findings)
     module_counts = Counter(f.module for f in findings)
     score = compute_score(findings)
 
-    return {
+    summary_doc: Dict[str, Any] = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "target_url": target_url,
         "project_path": project_path,
@@ -89,6 +90,9 @@ def build_summary(
         },
         "findings": [f.to_dict() for f in findings],
     }
+    if scanner_telemetry is not None:
+        summary_doc["scanner_telemetry"] = scanner_telemetry
+    return summary_doc
 
 
 def export_sarif(findings: List[Finding], output_path: str) -> None:

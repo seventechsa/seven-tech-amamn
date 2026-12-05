@@ -16,7 +16,8 @@ from seven_tech_amamn.asvs_checklist import evaluate_asvs_checklist
 from seven_tech_amamn.autofix import PatchProposal, apply_proposals, generate_autofix_proposals
 from seven_tech_amamn.baseline import filter_against_baseline, save_baseline
 from seven_tech_amamn.benchmark import run_benchmark
-from seven_tech_amamn.engine import run_all_scanners
+from seven_tech_amamn.context import ScanContext
+from seven_tech_amamn.engine import run_all_scanners, run_audit_with_telemetry
 from seven_tech_amamn.history_store import HistoryStore
 from seven_tech_amamn.models import Finding
 from seven_tech_amamn.notifications import build_webhook_payload
@@ -28,7 +29,7 @@ from seven_tech_amamn.sbom import export_sbom
 from seven_tech_amamn.scanners.custom_rules import _is_safe_regex
 from seven_tech_amamn.scanners.http_auditor import _SafeRedirectHandler, validate_http_url, validate_local_url
 from seven_tech_amamn.scanners.sast_scanner import scan_source_content
-from seven_tech_amamn.scanners.sca_scanner import collect_dependencies
+from seven_tech_amamn.scanners.sca_scanner import _save_cache_atomic, collect_dependencies
 
 
 class SevenTechAmamnTestSuite(unittest.TestCase):
@@ -377,8 +378,8 @@ class SevenTechAmamnTestSuite(unittest.TestCase):
             self.assertEqual(asvs_empty["auto_pass"], 0)
             self.assertEqual(asvs_empty["not_assessed"], 8)
 
-            # 5. SCA parses pyproject.toml pinned deps
-            (empty_dir / "pyproject.toml").write_text('dependencies = ["django==4.2.1"]\n', encoding="utf-8")
+            # 5. SCA parses pyproject.toml pinned deps via tomllib
+            (empty_dir / "pyproject.toml").write_text('[project]\ndependencies = ["django==4.2.1"]\n', encoding="utf-8")
             deps = collect_dependencies(str(empty_dir))
             self.assertIn(("PyPI", "django", "4.2.1", "pyproject.toml"), deps)
 
@@ -480,6 +481,63 @@ class SevenTechAmamnTestSuite(unittest.TestCase):
                 / "github-pr-gate.yml"
             ).read_text(encoding="utf-8")
             self.assertIn("--strict-sca", tpl_text)
+
+    def test_v28_scan_context_telemetry_multi_lockfiles_and_atomic_cache(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / "apps" / "web").mkdir(parents=True)
+            (root / "src.php").write_text("<?php echo 'ok';\n", encoding="utf-8")
+
+            # 1. ScanContext single-walk + lazy caching
+            ctx = ScanContext(str(root))
+            php_entries = ctx.files_with_extensions({".php"})
+            self.assertEqual(len(php_entries), 1)
+            self.assertEqual(ctx.read_text(php_entries[0]), "<?php echo 'ok';\n")
+
+            # 2. Multi-lockfile SCA (pyproject.toml via tomllib, poetry.lock, uv.lock, Pipfile.lock, yarn.lock, pnpm-lock.yaml, monorepo)
+            (root / "pyproject.toml").write_text(
+                '[project]\ndependencies = ["fastapi==0.110.0"]\n', encoding="utf-8"
+            )
+            (root / "poetry.lock").write_text(
+                '[[package]]\nname = "uvicorn"\nversion = "0.29.0"\n', encoding="utf-8"
+            )
+            (root / "uv.lock").write_text(
+                '[[package]]\nname = "httpx"\nversion = "0.27.0"\n', encoding="utf-8"
+            )
+            (root / "Pipfile.lock").write_text(
+                json.dumps({"default": {"celery": {"version": "==5.3.6"}}}), encoding="utf-8"
+            )
+            (root / "yarn.lock").write_text(
+                '"lodash@^4.17.21":\n  version "4.17.21"\n', encoding="utf-8"
+            )
+            (root / "pnpm-lock.yaml").write_text(
+                "packages:\n  /axios@1.6.8:\n    resolution: {}\n", encoding="utf-8"
+            )
+            (root / "apps" / "web" / "package-lock.json").write_text(
+                json.dumps({"packages": {"node_modules/react": {"version": "18.3.1"}}}), encoding="utf-8"
+            )
+
+            deps = {(eco, name, ver) for eco, name, ver, _ in collect_dependencies(str(root))}
+            self.assertIn(("PyPI", "fastapi", "0.110.0"), deps)
+            self.assertIn(("PyPI", "uvicorn", "0.29.0"), deps)
+            self.assertIn(("PyPI", "httpx", "0.27.0"), deps)
+            self.assertIn(("PyPI", "celery", "5.3.6"), deps)
+            self.assertIn(("npm", "lodash", "4.17.21"), deps)
+            self.assertIn(("npm", "axios", "1.6.8"), deps)
+            self.assertIn(("npm", "react", "18.3.1"), deps)
+
+            # 3. Telemetry returns per-scanner duration_ms and status
+            _, telemetry = run_audit_with_telemetry(project_path=str(root), offline=True, skip_git=True)
+            names = {t.name for t in telemetry}
+            self.assertIn("sast", names)
+            self.assertIn("sca", names)
+            self.assertTrue(all(t.status == "ok" and t.duration_ms >= 0.0 for t in telemetry))
+
+            # 4. Atomic XDG cache writes with 0600 permissions
+            cache_file = root / "xdg" / "osv_cache.json"
+            _save_cache_atomic(cache_file, {"GHSA-test": {"id": "GHSA-test"}})
+            self.assertTrue(cache_file.exists())
+            self.assertEqual(cache_file.stat().st_mode & 0o777, 0o600)
 
 
 if __name__ == "__main__":
