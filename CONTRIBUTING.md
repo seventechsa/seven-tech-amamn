@@ -1,17 +1,27 @@
-# المساهمة في Seven Tech Amamn (Contributing Guide)
+# Contributing to Seven Tech Amamn
 
-نرحب بجميع المساهمات لإضافة قواعد دفاعية جديدة، تقليل الإنذارات الكاذبة، أو دعم أطر عمل إضافية!
+Thank you for your interest in contributing to **Seven Tech Amamn**! Contributions that add new defensive security rules, reduce false positives, improve localization, or expand framework coverage are very welcome.
 
-## البدء السريع للمساهمين
+## Quick Setup for Contributors
+
 ```bash
-git clone <YOUR_REPO_URL>
+git clone https://github.com/seventechsa/seven-tech-amamn.git
 cd seven-tech-amamn
 pip install -e .
 PYTHONPATH=src python3 -W error::ResourceWarning -m unittest discover -s tests -v
 ```
 
-## معايير قبول الـ Pull Requests
-1. اجتياز جميع اختبارات الوحدة (`tests/test_suite.py`) دون أي `ResourceWarning`.
-2. الحفاظ على دقة القياس الأكاديمي (`seven-tech-amamn benchmark`) بنسبة `F1 = 1.0`.
-3. عدم إضافة اعتماديات خارجية إلزامية للنواة الأساسية (Python Standard Library Only).
-4. الالتزام بالنهج **الدفاعي الصرف** (لا تُقبل أي أدوات استغلال أو حمولات هجومية).
+## Pull Request Guidelines
+
+1. **All tests must pass with zero warnings:**
+   ```bash
+   PYTHONPATH=src python3 -W error::ResourceWarning -m unittest discover -s tests -v
+   ```
+2. **Maintain benchmark accuracy (`F1 = 1.0`):**
+   ```bash
+   PYTHONPATH=src python3 -m seven_tech_amamn.cli benchmark
+   ```
+   When adding or refining a SAST rule, add both a True Positive and True Negative test case to `src/seven_tech_amamn/benchmark.py`.
+3. **Zero mandatory external dependencies:** Core scanners and the local web UI must rely only on Python's standard library.
+4. **Bilingual support:** Add English message/remediation translations in `src/seven_tech_amamn/i18n.py` for any new finding `check` ID.
+5. **Defensive scope only:** `seven-tech-amamn` is strictly a defensive pre-release auditing tool. Offensive exploit payloads, active fuzzers, or unauthorized attack features will not be accepted.
