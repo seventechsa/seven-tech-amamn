@@ -1,23 +1,27 @@
 import json
+import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
 from seven_tech_amamn.access_matrix import extract_access_matrix, generate_laravel_security_tests
 from seven_tech_amamn.asvs_checklist import evaluate_asvs_checklist
-from seven_tech_amamn.autofix import apply_proposals, generate_autofix_proposals
+from seven_tech_amamn.autofix import PatchProposal, apply_proposals, generate_autofix_proposals
 from seven_tech_amamn.baseline import filter_against_baseline, save_baseline
 from seven_tech_amamn.benchmark import run_benchmark
 from seven_tech_amamn.engine import run_all_scanners
 from seven_tech_amamn.history_store import HistoryStore
+from seven_tech_amamn.models import Finding
 from seven_tech_amamn.notifications import build_webhook_payload
 from seven_tech_amamn.onboarding import init_project, run_doctor
 from seven_tech_amamn.pr_comment import render_pr_comment
-from seven_tech_amamn.precommit import install_precommit_hook
+from seven_tech_amamn.precommit import install_precommit_hook, scan_staged_files
 from seven_tech_amamn.reporting import build_summary, export_html, export_sarif, export_svg_badge
 from seven_tech_amamn.sbom import export_sbom
-from seven_tech_amamn.scanners.http_auditor import validate_local_url
+from seven_tech_amamn.scanners.http_auditor import _SafeRedirectHandler, validate_http_url, validate_local_url
 from seven_tech_amamn.scanners.sast_scanner import scan_source_content
+from seven_tech_amamn.scanners.sca_scanner import collect_dependencies
 
 
 class SevenTechAmamnTestSuite(unittest.TestCase):
@@ -37,12 +41,22 @@ class SevenTechAmamnTestSuite(unittest.TestCase):
         self.assertEqual(scan_source_content(js_code, "doc.js"), [])
 
     def test_url_validation_and_ssrf_protection(self) -> None:
-        self.assertEqual(validate_local_url("http://127.0.0.1:8000/app").hostname, "127.0.0.1")
-        self.assertEqual(validate_local_url("https://example.com").hostname, "example.com")
+        self.assertEqual(validate_http_url("http://127.0.0.1:8000/app", resolve_dns=False).hostname, "127.0.0.1")
+        self.assertEqual(validate_http_url("https://example.com", resolve_dns=False).hostname, "example.com")
+        for blocked in (
+            "file:///etc/passwd",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://10.0.0.1/admin",
+            "http://192.168.1.1/",
+            "http://172.16.0.5/",
+        ):
+            with self.assertRaises(ValueError):
+                validate_http_url(blocked, resolve_dns=False)
+
+        # Verify redirect handler blocks SSRF redirects
+        handler = _SafeRedirectHandler(allow_localhost=False)
         with self.assertRaises(ValueError):
-            validate_local_url("file:///etc/passwd")
-        with self.assertRaises(ValueError):
-            validate_local_url("http://169.254.169.254/latest/meta-data/")
+            handler.redirect_request(None, None, 302, "Found", {}, "http://169.254.169.254/latest/meta-data/")
 
     def test_custom_rules_yaml_autofix_history_and_pr_comment(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -307,6 +321,66 @@ class SevenTechAmamnTestSuite(unittest.TestCase):
             svg = badge_out.read_text(encoding="utf-8")
             self.assertIn("<svg", svg)
             self.assertIn("Seven Tech Amamn", svg)
+
+    def test_v26_security_hardening_regressions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            base = Path(tmpdir)
+            proj = base / "proj"
+            proj.mkdir()
+
+            # 1. Auto-Fix symlink escape blocked
+            outside = base / "outside_secret.txt"
+            outside.write_text("APP_DEBUG=true\n", encoding="utf-8")
+            symlink_env = proj / ".env.production"
+            os.symlink(outside, symlink_env)
+            proposals = generate_autofix_proposals(str(proj), [])
+            self.assertEqual(proposals, [])
+            with self.assertRaises(ValueError):
+                apply_proposals(
+                    [PatchProposal(str(symlink_env), "test", "desc", "", "overwritten")],
+                    project_path=str(proj),
+                )
+            self.assertEqual(outside.read_text(encoding="utf-8"), "APP_DEBUG=true\n")
+
+            # 2. Pre-commit reads Git index (git show :path), NOT unstaged working tree
+            git_proj = base / "git_proj"
+            git_proj.mkdir()
+            subprocess.run(["git", "init", "-q"], cwd=str(git_proj), check=True)
+            vuln_file = git_proj / "app.php"
+            vuln_file.write_text("<?php eval($user_input);\n", encoding="utf-8")
+            subprocess.run(["git", "add", "app.php"], cwd=str(git_proj), check=True)
+            # Clean working tree WITHOUT re-staging — pre-commit MUST still catch staged eval()
+            vuln_file.write_text("<?php echo 'clean';\n", encoding="utf-8")
+            staged_hits = scan_staged_files(str(git_proj))
+            self.assertTrue(any(f.check == "dangerous-eval" for f in staged_hits))
+
+            # 3. Baseline catches severity escalation on same line
+            low_f = Finding("sast", "weak-hash-algorithm", "Low", "CWE-328", "A02", "m", "r", "a.php", 10)
+            crit_f = Finding("sast", "weak-hash-algorithm", "Critical", "CWE-328", "A02", "m", "r", "a.php", 10)
+            bf = base / "base.json"
+            save_baseline([low_f], str(bf))
+            new_f, suppressed = filter_against_baseline([crit_f], str(bf))
+            self.assertEqual(len(new_f), 1)
+            self.assertEqual(suppressed, 0)
+
+            # 4. Empty folder gets NOT_ASSESSED (0 AUTO_PASS) in ASVS
+            empty_dir = base / "empty"
+            empty_dir.mkdir()
+            asvs_empty = evaluate_asvs_checklist([], project_path=str(empty_dir))
+            self.assertEqual(asvs_empty["auto_pass"], 0)
+            self.assertEqual(asvs_empty["not_assessed"], 8)
+
+            # 5. SCA parses pyproject.toml pinned deps
+            (empty_dir / "pyproject.toml").write_text('dependencies = ["django==4.2.1"]\n', encoding="utf-8")
+            deps = collect_dependencies(str(empty_dir))
+            self.assertIn(("PyPI", "django", "4.2.1", "pyproject.toml"), deps)
+
+            # 6. VS Code extension enforces Workspace Trust & application scope
+            vsc_pkg = json.loads(
+                (Path(__file__).resolve().parent.parent / "vscode-extension" / "package.json").read_text(encoding="utf-8")
+            )
+            self.assertFalse(vsc_pkg["capabilities"]["untrustedWorkspaces"]["supported"])
+            self.assertEqual(vsc_pkg["contributes"]["configuration"]["properties"]["amamn.cliCommand"]["scope"], "application")
 
 
 if __name__ == "__main__":

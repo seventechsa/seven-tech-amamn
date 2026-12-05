@@ -7,7 +7,8 @@ from .models import Finding
 
 
 def fingerprint_finding(finding: Finding) -> str:
-    raw = f"{finding.module}|{finding.check}|{finding.location or ''}|{finding.line or ''}"
+    # Include severity so escalating a finding on the same line (e.g. Low -> Critical) is NEVER suppressed
+    raw = f"{finding.module}|{finding.check}|{finding.severity}|{finding.location or ''}|{finding.line or ''}"
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 

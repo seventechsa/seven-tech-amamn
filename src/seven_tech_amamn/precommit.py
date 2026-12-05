@@ -42,12 +42,21 @@ def scan_staged_files(project_path: str) -> List[Finding]:
             )
             continue
 
-        if fpath.suffix.lower() not in SCAN_EXTENSIONS or not fpath.is_file():
+        if fpath.suffix.lower() not in SCAN_EXTENSIONS:
             continue
-        try:
-            content = fpath.read_text(encoding="utf-8", errors="ignore")
-        except OSError:
+        # Security: read the ACTUAL staged blob from Git index (git show :path),
+        # NOT the working-tree file, so unstaged edits cannot hide staged secrets/vulnerabilities.
+        blob = subprocess.run(
+            ["git", "show", f":{rel}"],
+            cwd=str(root),
+            capture_output=True,
+            text=True,
+            errors="ignore",
+            check=False,
+        )
+        if blob.returncode != 0:
             continue
+        content = blob.stdout
         for f in scan_source_content(content, rel):
             if f.severity in {"Critical", "High"}:
                 findings.append(f)

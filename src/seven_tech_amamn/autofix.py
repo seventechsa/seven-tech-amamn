@@ -18,8 +18,27 @@ class PatchProposal:
     new_content: str
 
 
+def _is_safe_project_file(root: Path, target: Path) -> bool:
+    """Rejects symlinks (on target or any parent inside root) and paths escaping project root."""
+    try:
+        # Check target itself and every ancestor up to root for symlinks
+        cur = target
+        while True:
+            if cur.is_symlink():
+                return False
+            if cur == root or cur == cur.parent:
+                break
+            cur = cur.parent
+        resolved_root = root.resolve(strict=True)
+        resolved_target = target.resolve(strict=False)
+        resolved_target.relative_to(resolved_root)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
 def generate_autofix_proposals(project_path: str, findings: List[Finding]) -> List[PatchProposal]:
-    """Generates safe, deterministic defensive patches (never touches business logic)."""
+    """Generates safe, deterministic defensive patches (rejecting symlinks and out-of-root paths)."""
     root = Path(project_path).resolve()
     proposals: List[PatchProposal] = []
     handled_files = set()
@@ -28,7 +47,7 @@ def generate_autofix_proposals(project_path: str, findings: List[Finding]) -> Li
     for f in findings:
         if f.check in {"missing-gitignore", "env-not-gitignored"}:
             gi = root / ".gitignore"
-            if str(gi) in handled_files:
+            if str(gi) in handled_files or not _is_safe_project_file(root, gi):
                 continue
             handled_files.add(str(gi))
             old = gi.read_text(encoding="utf-8", errors="ignore") if gi.exists() else ""
@@ -61,7 +80,7 @@ def generate_autofix_proposals(project_path: str, findings: List[Finding]) -> Li
     }
     for rel in sorted(htaccess_targets):
         ht = root / rel
-        if not ht.exists() or str(ht) in handled_files:
+        if not ht.exists() or str(ht) in handled_files or not _is_safe_project_file(root, ht):
             continue
         handled_files.add(str(ht))
         old = ht.read_text(encoding="utf-8", errors="ignore")
@@ -112,7 +131,7 @@ def generate_autofix_proposals(project_path: str, findings: List[Finding]) -> Li
     }
     for rel in sorted(csrf_files):
         fpath = root / rel
-        if not fpath.exists() or str(fpath) in handled_files:
+        if not fpath.exists() or str(fpath) in handled_files or not _is_safe_project_file(root, fpath):
             continue
         handled_files.add(str(fpath))
         old = fpath.read_text(encoding="utf-8", errors="ignore")
@@ -147,7 +166,7 @@ def generate_autofix_proposals(project_path: str, findings: List[Finding]) -> Li
 
     # 4. .env.production APP_DEBUG=true -> false (never touches local dev .env)
     prod_env = root / ".env.production"
-    if prod_env.exists() and str(prod_env) not in handled_files:
+    if prod_env.exists() and str(prod_env) not in handled_files and _is_safe_project_file(root, prod_env):
         old = prod_env.read_text(encoding="utf-8", errors="ignore")
         new = re.sub(r"(?im)^APP_DEBUG\s*=\s*true\b", "APP_DEBUG=false", old)
         if new != old:
@@ -173,9 +192,15 @@ def generate_autofix_proposals(project_path: str, findings: List[Finding]) -> Li
     return proposals
 
 
-def apply_proposals(proposals: List[PatchProposal]) -> int:
+def apply_proposals(proposals: List[PatchProposal], project_path: str | None = None) -> int:
     applied = 0
+    root = Path(project_path).resolve() if project_path else None
     for prop in proposals:
-        Path(prop.file_path).write_text(prop.new_content, encoding="utf-8")
+        target = Path(prop.file_path)
+        if target.is_symlink():
+            raise ValueError(f"مرفوض أمنياً: لا يُسمح بالكتابة على رابط رمزي (symlink): {target}")
+        if root is not None and not _is_safe_project_file(root, target):
+            raise ValueError(f"مرفوض أمنياً: المسار خارج جذر المشروع أو يحتوي على رابط رمزي: {target}")
+        target.write_text(prop.new_content, encoding="utf-8")
         applied += 1
     return applied

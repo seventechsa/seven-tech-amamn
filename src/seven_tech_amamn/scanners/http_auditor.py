@@ -10,7 +10,27 @@ from typing import List
 from ..models import Finding
 
 
-def validate_http_url(url: str) -> urllib.parse.ParseResult:
+LOCAL_DEV_HOSTS = {"localhost", "127.0.0.1", "::1"}
+MAX_REDIRECTS = 3
+
+
+def _check_ip_allowed(ip_str: str, allow_loopback: bool) -> None:
+    ip = ipaddress.ip_address(ip_str)
+    if ip.is_link_local or ip.is_multicast or ip.is_unspecified or ip.is_reserved:
+        raise ValueError(
+            f"مرفوض: العنوان {ip_str} محظور لحماية SSRF (Link-Local / Cloud Metadata / Reserved)."
+        )
+    if ip.is_loopback:
+        if not allow_loopback:
+            raise ValueError(f"مرفوض: العنوان المحلي {ip_str} غير مسموح به في هذا الوضع (حماية SSRF).")
+        return
+    if ip.is_private:
+        raise ValueError(
+            f"مرفوض: العنوان الخاص {ip_str} داخل شبكة داخلية محظور لحماية SSRF."
+        )
+
+
+def validate_http_url(url: str, allow_localhost: bool = True, resolve_dns: bool = True) -> urllib.parse.ParseResult:
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in {"http", "https"}:
         raise ValueError("يجب أن يبدأ الرابط بـ http:// أو https://")
@@ -18,14 +38,28 @@ def validate_http_url(url: str) -> urllib.parse.ParseResult:
     if not host:
         raise ValueError("رابط غير صالح: لا يحتوي على اسم نطاق أو عنوان IP.")
 
-    # SSRF guard: block link-local / cloud metadata addresses (e.g. 169.254.169.254)
+    is_explicit_local = host.lower() in LOCAL_DEV_HOSTS
+    allow_loopback = allow_localhost and is_explicit_local
+
+    # 1. Direct IP check
     try:
-        ip = ipaddress.ip_address(host)
-        if ip.is_link_local or ip.is_multicast or ip.is_unspecified:
-            raise ValueError("مرفوض: لا يُسمح بفحص عناوين Link-Local أو Cloud Metadata (حماية SSRF).")
+        _check_ip_allowed(host, allow_loopback=allow_loopback)
+        return parsed
     except ValueError as exc:
         if "حماية SSRF" in str(exc):
             raise
+
+    # 2. DNS resolution check (prevents DNS rebinding / private RFC1918 & metadata aliases)
+    if resolve_dns:
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        try:
+            infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except socket.gaierror:
+            return parsed
+        for info in infos:
+            resolved_ip = info[4][0]
+            _check_ip_allowed(resolved_ip, allow_loopback=allow_loopback)
+
     return parsed
 
 
@@ -33,18 +67,36 @@ def validate_http_url(url: str) -> urllib.parse.ParseResult:
 validate_local_url = validate_http_url
 
 
-def audit_http_headers(url: str, timeout: int = 8) -> List[Finding]:
-    parsed = validate_http_url(url)
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def __init__(self, allow_localhost: bool = True) -> None:
+        super().__init__()
+        self.allow_localhost = allow_localhost
+        self.redirect_count = 0
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        self.redirect_count += 1
+        if self.redirect_count > MAX_REDIRECTS:
+            raise urllib.error.HTTPError(
+                newurl, code, f"تم تجاوز الحد الأقصى لإعادة التوجيه ({MAX_REDIRECTS}).", headers, fp
+            )
+        # Re-validate EVERY redirect target (scheme + DNS + IP) against SSRF
+        validate_http_url(newurl, allow_localhost=self.allow_localhost, resolve_dns=True)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def audit_http_headers(url: str, timeout: int = 8, allow_localhost: bool = True) -> List[Finding]:
+    parsed = validate_http_url(url, allow_localhost=allow_localhost, resolve_dns=True)
     findings: List[Finding] = []
 
+    opener = urllib.request.build_opener(_SafeRedirectHandler(allow_localhost=allow_localhost))
     req = urllib.request.Request(
         url,
-        headers={"User-Agent": "SevenTechAmamn/2.2 (Passive Security Header Check)"},
+        headers={"User-Agent": "SevenTechAmamn/2.6 (Passive Security Header Check)"},
         method="GET",
     )
 
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as response:
+        with opener.open(req, timeout=timeout) as response:
             headers = {k.lower(): v for k, v in response.headers.items()}
             set_cookies = response.headers.get_all("Set-Cookie") or []
     except urllib.error.HTTPError as err:

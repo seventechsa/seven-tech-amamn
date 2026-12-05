@@ -24,6 +24,7 @@ def run_all_scanners(
     offline: bool = False,
     skip_git: bool = False,
     profile: str = "standard",
+    strict_sca: bool = False,
 ) -> List[Finding]:
     findings: List[Finding] = []
     if target_url:
@@ -36,7 +37,7 @@ def run_all_scanners(
         findings.extend(audit_multi_frameworks(project_path))
         findings.extend(audit_authorization(project_path))
         findings.extend(audit_frontend_templates(project_path))
-        findings.extend(scan_dependencies(project_path, offline=offline))
+        findings.extend(scan_dependencies(project_path, offline=offline, strict_sca=strict_sca))
         findings.extend(check_project_hygiene(project_path))
         findings.extend(audit_infra_configs(project_path))
         findings.extend(audit_openapi_specs(project_path))

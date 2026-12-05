@@ -526,8 +526,8 @@
               <option value="en">English</option>
             </select>
             <button type="button" id="btnExportHtml" class="btn-primary" style="padding:8px 14px;font-size:0.85rem;">تصدير HTML/PDF</button>
-            <a href="/api/export/sarif"><button type="button" class="btn-secondary" style="padding:8px 12px;font-size:0.85rem;">SARIF</button></a>
-            <a href="/api/export/json"><button type="button" class="btn-secondary" style="padding:8px 12px;font-size:0.85rem;">JSON</button></a>
+            <button type="button" id="btnExportSarif" class="btn-secondary" style="padding:8px 12px;font-size:0.85rem;">SARIF</button>
+            <button type="button" id="btnExportJson" class="btn-secondary" style="padding:8px 12px;font-size:0.85rem;">JSON</button>
           </div>
         </div>
 
@@ -559,6 +559,15 @@
   <script>
     let allFindings = [];
     let activeModule = "ALL";
+    const API_TOKEN = (document.querySelector('meta[name="amamn-token"]') || {}).content || "";
+    const SESSION_ID = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : ("sid-" + Math.random().toString(36).slice(2));
+    const apiFetch = (url, opts = {}) => {
+      const headers = Object.assign({}, opts.headers || {}, {
+        "X-API-Key": API_TOKEN,
+        "X-Session-Id": SESSION_ID,
+      });
+      return fetch(url, Object.assign({}, opts, { headers }));
+    };
 
     const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     const bidiText = (s) => esc(s).replace(/(\$[A-Za-z0-9_>\-('",.\s)]+\)|[A-Za-z0-9_./:-]+\(\)|[A-Za-z0-9_-]+\.[a-z]{2,4})/g, '<bdi dir="ltr">$1</bdi>');
@@ -653,7 +662,7 @@
       showError("");
       setLoading(true);
       try {
-        const res = await fetch("/api/audit", {
+        const res = await apiFetch("/api/audit", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -679,7 +688,7 @@
       showError("");
       setLoading(true);
       try {
-        const res = await fetch("/api/benchmark");
+        const res = await apiFetch("/api/benchmark");
         const b = await res.json();
         document.getElementById("benchmarkPanel").classList.remove("hidden");
         const fpFnColor = (b.FP === 0 && b.FN === 0) ? "#15803d" : "#b91c1c";
@@ -702,7 +711,7 @@
       const promptMsg = uiLang === "en" ? "Reviewer name to sign off this control:" : "اسم المراجع المعتمد لهذا البند:";
       const reviewer = prompt(promptMsg, "Lead Security Reviewer");
       if (!reviewer) return;
-      const res = await fetch("/api/asvs/signoff", {
+      const res = await apiFetch("/api/asvs/signoff", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ asvs_id: asvsId, signed_by: reviewer }),
@@ -713,7 +722,7 @@
     document.getElementById("btnPortfolio").addEventListener("click", async () => {
       showError("");
       try {
-        const res = await fetch("/api/portfolio");
+        const res = await apiFetch("/api/portfolio");
         const data = await res.json();
         const projects = data.projects || [];
         document.getElementById("portfolioPanel").classList.remove("hidden");
@@ -735,7 +744,7 @@
     document.getElementById("btnAsvs").addEventListener("click", async () => {
       showError("");
       try {
-        const res = await fetch(`/api/asvs?lang=${uiLang}`);
+        const res = await apiFetch(`/api/asvs?lang=${uiLang}`);
         const data = await res.json();
         document.getElementById("asvsPanel").classList.remove("hidden");
         const body = document.getElementById("asvsBody");
@@ -745,6 +754,8 @@
             badge = `<span class="badge" style="background:#15803d">SIGNED (${esc(it.signed_by)})</span>`;
           } else if (it.status === "AUTO_FAIL") {
             badge = '<span class="badge sev-high">AUTO FAIL</span>';
+          } else if (it.status === "NOT_ASSESSED") {
+            badge = '<span class="badge sev-info">NOT ASSESSED</span>';
           } else if (it.status === "MANUAL_REVIEW") {
             const signTxt = uiLang === "en" ? "Human Sign-Off" : "توقيع واعتماد بشري";
             badge = `<button type="button" class="btn-secondary" style="padding:4px 10px;font-size:0.8rem;" onclick="signOffAsvs('${esc(it.id)}')">${signTxt}</button>`;
@@ -761,8 +772,16 @@
         company: document.getElementById("wlCompany").value || "Seven Tech Amamn",
         project: document.getElementById("wlProject").value || "",
         lang: document.getElementById("wlLang").value || "ar",
+        token: API_TOKEN,
+        sid: SESSION_ID,
       });
       window.location.href = `/api/export/html?${qs.toString()}`;
+    });
+    document.getElementById("btnExportSarif").addEventListener("click", () => {
+      window.location.href = `/api/export/sarif?token=${encodeURIComponent(API_TOKEN)}&sid=${encodeURIComponent(SESSION_ID)}`;
+    });
+    document.getElementById("btnExportJson").addEventListener("click", () => {
+      window.location.href = `/api/export/json?token=${encodeURIComponent(API_TOKEN)}&sid=${encodeURIComponent(SESSION_ID)}`;
     });
 
     function renderTrendChart(items) {
@@ -799,7 +818,7 @@
     document.getElementById("btnHistory").addEventListener("click", async () => {
       showError("");
       try {
-        const res = await fetch("/api/history");
+        const res = await apiFetch("/api/history");
         const data = await res.json();
         const items = data.items || [];
         document.getElementById("historyPanel").classList.remove("hidden");
@@ -827,7 +846,7 @@
     document.getElementById("btnFixPreview").addEventListener("click", async () => {
       showError("");
       try {
-        const res = await fetch("/api/fix-preview");
+        const res = await apiFetch("/api/fix-preview");
         const data = await res.json();
         const props = data.proposals || [];
         document.getElementById("fixPanel").classList.remove("hidden");
@@ -942,7 +961,7 @@
         if (t[key]) el.textContent = t[key];
       });
       if (allFindings.length) {
-        fetch(`/api/findings?lang=${uiLang}`).then((r) => r.json()).then((d) => {
+        apiFetch(`/api/findings?lang=${uiLang}`).then((r) => r.json()).then((d) => {
           if (d.findings) {
             allFindings = d.findings;
             const allBtn = document.querySelector('#moduleChips .chip[data-mod="ALL"]');

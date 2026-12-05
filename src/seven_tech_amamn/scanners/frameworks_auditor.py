@@ -5,6 +5,7 @@ from typing import List
 
 from ..models import Finding
 from .sast_scanner import IGNORED_DIRS, MAX_FILE_BYTES
+from .structural_lexer import mask_comments_and_strings
 
 
 def audit_multi_frameworks(project_path: str) -> List[Finding]:
@@ -121,9 +122,12 @@ def audit_multi_frameworks(project_path: str) -> List[Finding]:
                 try:
                     if fpath.stat().st_size <= MAX_FILE_BYTES:
                         py_text = fpath.read_text(encoding="utf-8", errors="ignore")
-                        if "django.utils.safestring" in py_text and "mark_safe(" in py_text:
-                            for line_no, ln in enumerate(py_text.splitlines(), start=1):
-                                if re.search(r"(?<!['\"])\bmark_safe\s*\(", ln) and "auditor-ignore" not in ln and not ln.strip().startswith("#"):
+                        if "from django" in py_text and "mark_safe" in py_text:
+                            masked_lines = mask_comments_and_strings(py_text).splitlines()
+                            for line_no, (ln, mln) in enumerate(
+                                zip(py_text.splitlines(), masked_lines), start=1
+                            ):
+                                if re.search(r"\bmark_safe\s*\(", mln) and "auditor-ignore" not in ln and not ln.strip().startswith("#"):
                                     findings.append(
                                         Finding(
                                             module="frameworks",

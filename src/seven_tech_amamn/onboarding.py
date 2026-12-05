@@ -56,7 +56,7 @@ def init_project(project_path: str, with_ci: bool = False) -> Dict[str, Any]:
         created.append(".amamn.yml")
 
     if with_ci:
-        tpl = Path(__file__).resolve().parent.parent.parent / "templates" / "github-pr-gate.yml"
+        tpl = Path(__file__).resolve().parent / "templates" / "github-pr-gate.yml"
         ci_dir = root / ".github" / "workflows"
         ci_dir.mkdir(parents=True, exist_ok=True)
         ci_target = ci_dir / "amamn-pr-gate.yml"
@@ -73,14 +73,7 @@ def run_doctor(check_network: bool = True) -> Dict[str, Any]:
         "python": sys.version.split()[0],
         "python_ok": sys.version_info >= (3, 10),
         "git_available": shutil.which("git") is not None,
-        "optional_tree_sitter": False,
     }
-    try:
-        import importlib.util
-
-        checks["optional_tree_sitter"] = importlib.util.find_spec("tree_sitter") is not None
-    except Exception:
-        checks["optional_tree_sitter"] = False
 
     # SQLite history DB check
     try:

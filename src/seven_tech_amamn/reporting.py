@@ -225,6 +225,8 @@ def export_html(
                 st_badge = '<span class="badge" style="background:#15803d">AUTO PASS</span>'
             elif st == "AUTO_FAIL":
                 st_badge = '<span class="badge sev-high">AUTO FAIL</span>'
+            elif st == "NOT_ASSESSED":
+                st_badge = '<span class="badge sev-info">NOT ASSESSED</span>'
             else:
                 st_badge = '<span class="badge sev-medium">MANUAL REVIEW</span>'
             asvs_rows.append(

@@ -74,6 +74,17 @@ def _parse_requirements_txt(path: Path) -> List[Tuple[str, str, str, str]]:
     return packages
 
 
+def _parse_pyproject_toml(path: Path) -> List[Tuple[str, str, str, str]]:
+    packages: List[Tuple[str, str, str, str]] = []
+    try:
+        text = path.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return packages
+    for m in re.finditer(r"['\"]([A-Za-z0-9_.\-]+)\s*==\s*([A-Za-z0-9_.\-+]+)['\"]", text):
+        packages.append(("PyPI", m.group(1), m.group(2), path.name))
+    return packages
+
+
 def collect_dependencies(project_path: str) -> List[Tuple[str, str, str, str]]:
     root = Path(project_path).resolve()
     deps: List[Tuple[str, str, str, str]] = []
@@ -82,6 +93,7 @@ def collect_dependencies(project_path: str) -> List[Tuple[str, str, str, str]]:
         ("composer.lock", _parse_composer_lock),
         ("package-lock.json", _parse_package_lock),
         ("requirements.txt", _parse_requirements_txt),
+        ("pyproject.toml", _parse_pyproject_toml),
     ):
         fpath = root / fname
         if fpath.exists():
@@ -178,6 +190,7 @@ def scan_dependencies(
     offline: bool = False,
     timeout: int = 10,
     cache_file: Optional[str] = None,
+    strict_sca: bool = False,
 ) -> List[Finding]:
     deps = collect_dependencies(project_path)
     findings: List[Finding] = []
@@ -227,7 +240,7 @@ def scan_dependencies(
                 Finding(
                     module="sca",
                     check="sca-osv-unavailable",
-                    severity="Info",
+                    severity="High" if strict_sca else "Info",
                     cwe="CWE-1104",
                     owasp="A06:2021-Vulnerable and Outdated Components",
                     message=f"تعذر الاتصال بخدمة OSV.dev لفحص التبعيات: {err}",
@@ -244,18 +257,21 @@ def scan_dependencies(
                 continue
 
             vuln_ids = [v.get("id", "UNKNOWN") for v in vulns]
-            top_sev = "Medium"
+            # Fail-safe default: treat unverified vulnerabilities as High (never silently downgrade to Medium)
+            top_sev: Optional[str] = None
             fixed_candidates: List[str] = []
 
             for vid in vuln_ids[:3]:
                 detail = _get_vuln_detail(vid, cache, fetch_budget, timeout)
                 if detail:
                     sev = _map_osv_severity(detail)
-                    if SEVERITY_RANK.get(sev, 0) > SEVERITY_RANK.get(top_sev, 0):
+                    if top_sev is None or SEVERITY_RANK.get(sev, 0) > SEVERITY_RANK.get(top_sev, 0):
                         top_sev = sev
                     fx = _extract_fixed_version(detail, name)
                     if fx:
                         fixed_candidates.append(fx)
+            if top_sev is None:
+                top_sev = "High"
 
             shown = ", ".join(vuln_ids[:4])
             extra = f" (+{len(vuln_ids) - 4} أخرى)" if len(vuln_ids) > 4 else ""

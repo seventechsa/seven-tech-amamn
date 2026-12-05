@@ -19,6 +19,13 @@ function activate(context) {
   context.subscriptions.push(collection);
 
   const scanCmd = vscode.commands.registerCommand("amamn.scanWorkspace", () => {
+    if (!vscode.workspace.isTrusted) {
+      vscode.window.showErrorMessage(
+        "Seven Tech Amamn: Refusing to scan an untrusted workspace. Trust this workspace first."
+      );
+      return;
+    }
+
     const folders = vscode.workspace.workspaceFolders;
     if (!folders || folders.length === 0) {
       vscode.window.showWarningMessage("Seven Tech Amamn: Open a workspace folder first.");
@@ -27,8 +34,10 @@ function activate(context) {
 
     const rootPath = folders[0].uri.fsPath;
     const cfg = vscode.workspace.getConfiguration("amamn");
-    const cli = cfg.get("cliCommand", "seven-tech-amamn");
-    const offline = cfg.get("offline", false);
+    // Security: strictly use user/application-scoped CLI command, ignoring any workspace setting
+    const inspected = cfg.inspect("cliCommand");
+    const cli = (inspected && inspected.globalValue) || "seven-tech-amamn";
+    const offline = Boolean(cfg.get("offline", false));
 
     const args = ["scan", "--path", rootPath, "--format", "json"];
     if (offline) args.push("--offline");

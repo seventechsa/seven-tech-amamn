@@ -1,5 +1,15 @@
 # Changelog
 
+## v2.6.0 (2026-12-05) — Security Hardening Release
+- **VS Code Extension Security:** Enforced Workspace Trust (`untrustedWorkspaces.supported: false`) and restricted `amamn.cliCommand` to `application` scope only.
+- **Auto-Fix Symlink Guard:** Blocked symlink traversal and out-of-root writes in both proposal generation and `--apply`.
+- **Pre-Commit Index Verification:** Switched `pre-commit` to inspect actual staged Git blobs via `git show :path` instead of working-tree files.
+- **Hardened SSRF Protection:** Added DNS resolution IP checks (blocking private RFC1918 & cloud metadata IPs) and re-validation on every HTTP redirect (`_SafeRedirectHandler`).
+- **Authenticated Session-Scoped Web UI:** Enabled per-launch random API token auth by default with automatic `X-API-Key` + `X-Session-Id` headers in dashboard JS.
+- **Fail-Safe SCA:** Defaulted unverified OSV advisories to `High`, added `--strict-sca`, and added `pyproject.toml` dependency parsing.
+- **Baseline & ASVS Integrity:** Included severity in baseline fingerprints (preventing severity-escalation suppression) and changed ASVS to report `NOT_ASSESSED` when no relevant artifacts exist.
+- **Packaging & CI:** Embedded PR gate template inside package data, fixed `frameworks_auditor` self-audit false positives (`100/100`), and upgraded CI to Python 3.10–3.12 matrix + wheel verification.
+
 ## v2.5.0 (2026-12-05)
 - **Hardened Dockerfile:** Added non-root `python:3.12-slim` Dockerfile to run `seven-tech-amamn` in any CI environment.
 - **Optional `tree-sitter` AST Extra:** Added `[project.optional-dependencies] ast` in `pyproject.toml` and `optional_tree_sitter` status in `doctor`.

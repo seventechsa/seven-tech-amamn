@@ -7,14 +7,27 @@ on:
     branches: [ main ]
 
 jobs:
-  test-and-benchmark:
+  test-and-build:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
-      - name: Run Unit Test Suite
-        run: PYTHONPATH=src python3 -m unittest discover -s tests -v
-      - name: Verify Benchmark Accuracy
+          python-version: ${{ matrix.python-version }}
+
+      - name: Run Unit & Security Regression Tests
+        run: PYTHONPATH=src python3 -W error::ResourceWarning -m unittest discover -s tests -v
+
+      - name: Verify Benchmark Accuracy (F1 = 1.0)
         run: PYTHONPATH=src python3 -m seven_tech_amamn.cli benchmark
+
+      - name: Build & Verify Wheel Package
+        run: |
+          python3 -m pip install --upgrade pip build
+          python3 -m build
+          pip install dist/*.whl
+          seven-tech-amamn doctor --offline

@@ -52,6 +52,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     scan_p.add_argument("--format", choices=["text", "json"], default="text", help="صيغة المخرجات في الطرفية")
     scan_p.add_argument("--offline", action="store_true", help="تخطي الاستعلام عن OSV.dev")
+    scan_p.add_argument("--strict-sca", action="store_true", help="إفشال فحص SCA (بخطورة High) إذا تعذر الوصول إلى OSV.dev")
     scan_p.add_argument("--skip-git", action="store_true", help="تخطي فحص سجل Git التاريخي")
     scan_p.add_argument("--baseline", help="مسار ملف خط الأساس لعرض المشكلات الجديدة فقط")
     scan_p.add_argument("--save-baseline", help="حفظ النتائج الحالية كملف خط أساس")
@@ -204,7 +205,7 @@ def main(argv=None) -> None:
 
     if args.command == "asvs":
         findings = run_all_scanners(project_path=args.path, offline=args.offline, profile=args.profile)
-        print(json.dumps(evaluate_asvs_checklist(findings), ensure_ascii=False, indent=2))
+        print(json.dumps(evaluate_asvs_checklist(findings, project_path=args.path), ensure_ascii=False, indent=2))
         sys.exit(0)
 
     if args.command == "fix":
@@ -217,7 +218,7 @@ def main(argv=None) -> None:
             print(f"\n=== [{p.rule}] {p.description} ===")
             print(p.diff)
         if args.apply:
-            count = apply_proposals(proposals)
+            count = apply_proposals(proposals, project_path=args.path)
             print(f"\nتم تطبيق {count} إصلاحات آمنة بنجاح.")
         else:
             print("\n(وضع المعاينة فقط — أضف --apply لتطبيق هذه التعديلات فعلياً).")
@@ -235,6 +236,7 @@ def main(argv=None) -> None:
                 offline=args.offline,
                 skip_git=args.skip_git,
                 profile=args.profile,
+                strict_sca=args.strict_sca,
             )
         except Exception as exc:
             print(f"خطأ: {exc}", file=sys.stderr)
@@ -259,7 +261,7 @@ def main(argv=None) -> None:
         if args.html_out:
             asvs_data = None
             if args.include_asvs:
-                asvs_data = evaluate_asvs_checklist(findings)
+                asvs_data = evaluate_asvs_checklist(findings, lang=args.lang, project_path=args.path)
                 label = Path(args.path).name if args.path else (args.url or "local-project")
                 signoffs = HistoryStore(db_path=args.db_path).get_asvs_signoffs(label)
                 for it in asvs_data["items"]:
