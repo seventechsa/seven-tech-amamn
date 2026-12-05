@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Seven Tech Amamn — بوابة الأمان الدفاعي قبل النشر</title>
+  <meta name="description" content="أداة تدقيق أمني دفاعي محلية بالكامل قبل النشر لمطوري ووكالات Laravel و Next.js و Django و WordPress." />
+  <style>
+    :root {
+      --bg: #0b1120;
+      --surface: #111c33;
+      --card: #16223d;
+      --border: #243456;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #14b8a6;
+      --accent-dark: #0f766e;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "IBM Plex Sans Arabic", "Cairo", system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.7;
+    }
+    a { color: inherit; text-decoration: none; }
+    .nav {
+      max-width: 1160px;
+      margin: 0 auto;
+      padding: 20px 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .logo { font-size: 1.25rem; font-weight: 800; letter-spacing: -0.02em; display: flex; align-items: center; gap: 10px; }
+    .logo span { color: var(--accent); }
+    .nav-links { display: flex; gap: 22px; font-size: 0.94rem; color: var(--muted); }
+    .nav-links a:hover { color: var(--text); }
+    .btn {
+      display: inline-block;
+      padding: 11px 22px;
+      border-radius: 10px;
+      font-weight: 700;
+      font-size: 0.95rem;
+      transition: transform 0.15s ease, background 0.15s ease;
+    }
+    .btn-primary { background: var(--accent); color: #042f2e; }
+    .btn-primary:hover { background: #2dd4bf; transform: translateY(-1px); }
+    .btn-outline { border: 1px solid var(--border); color: var(--text); }
+    .btn-outline:hover { background: var(--surface); }
+    .hero {
+      max-width: 1160px;
+      margin: 36px auto 64px;
+      padding: 0 24px;
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 36px;
+      align-items: center;
+    }
+    @media (max-width: 860px) { .hero { grid-template-columns: 1fr; } }
+    .badge {
+      display: inline-block;
+      background: rgba(20, 184, 166, 0.14);
+      border: 1px solid rgba(20, 184, 166, 0.35);
+      color: #5eead4;
+      padding: 5px 14px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      font-weight: 700;
+      margin-bottom: 16px;
+    }
+    .hero h1 { font-size: clamp(2rem, 4vw, 3rem); line-height: 1.25; margin: 0 0 16px; font-weight: 800; }
+    .hero p { font-size: 1.08rem; color: var(--muted); margin: 0 0 26px; max-width: 560px; }
+    .cta-row { display: flex; gap: 12px; flex-wrap: wrap; }
+    .terminal {
+      background: #020617;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+      direction: ltr;
+      text-align: left;
+      font-family: ui-monospace, SFMono-Regular, monospace;
+      font-size: 0.84rem;
+      color: #e2e8f0;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+    }
+    .terminal .dim { color: #64748b; }
+    .terminal .ok { color: #34d399; }
+    .terminal .warn { color: #fbbf24; }
+    .section { max-width: 1160px; margin: 0 auto 72px; padding: 0 24px; }
+    .section-head { text-align: center; max-width: 680px; margin: 0 auto 36px; }
+    .section-head h2 { font-size: 1.9rem; margin: 0 0 10px; }
+    .section-head p { color: var(--muted); margin: 0; }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 22px;
+    }
+    .card h3 { margin: 0 0 8px; font-size: 1.1rem; color: #f1f5f9; }
+    .card p { margin: 0; color: var(--muted); font-size: 0.94rem; }
+    .pricing { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 20px; }
+    .price-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .price-card.featured { border-color: var(--accent); background: linear-gradient(180deg, rgba(20,184,166,0.10), var(--surface)); }
+    .price { font-size: 2.2rem; font-weight: 800; margin: 12px 0; direction: ltr; text-align: right; }
+    .price small { font-size: 0.9rem; color: var(--muted); font-weight: 500; }
+    ul.feat { list-style: none; padding: 0; margin: 18px 0 24px; }
+    ul.feat li { padding: 6px 0; color: #cbd5e1; font-size: 0.93rem; }
+    ul.feat li::before { content: "✓ "; color: var(--accent); font-weight: 800; }
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 28px 24px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.88rem;
+    }
+  </style>
+</head>
+<body>
+  <nav class="nav">
+    <div class="logo">🛡️ Seven Tech <span>Amamn</span></div>
+    <div class="nav-links">
+      <a href="#features">المميزات</a>
+      <a href="#frameworks">الأطر المدعومة</a>
+      <a href="#opensource">مفتوح المصدر</a>
+    </div>
+    <a class="btn btn-primary" href="#quickstart">ثبّت مجاناً</a>
+  </nav>
+
+  <section class="hero">
+    <div>
+      <span class="badge">Privacy-First • يعمل محلياً دون رفع الكود</span>
+      <h1>بوابة الأمان الدفاعي قبل نشر أي موقع أو تطبيق</h1>
+      <p>
+        افحص الشيفرة المصدرية، تتبع تدفق البيانات عبر الملفات، دقّق صلاحيات Laravel و التبعيات (OSV)، واصدر تقرير جاهزية أمنية <strong>White-Label (عربي/إنجليزي + PDF)</strong> لعملائك في ثوانٍ.
+      </p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="#quickstart">ثبّت الأداة مجاناً (MIT)</a>
+        <a class="btn btn-outline" href="#opensource">ساهم في المشروع</a>
+      </div>
+    </div>
+    <div class="terminal">
+      <div class="dim">$ pip install seven-tech-amamn</div>
+      <div class="dim">$ seven-tech-amamn scan --path ./my-app --profile production --include-asvs</div>
+      <br />
+      <div>==============================================</div>
+      <div>  Seven Tech Amamn — Pre-Release Audit (v2.3)</div>
+      <div>==============================================</div>
+      <div class="ok">  ✓ 12 Defensive Modules Executed Locally</div>
+      <div class="ok">  ✓ Benchmark Accuracy: F1 = 1.00 (23 cases)</div>
+      <div class="warn">  ! Auto-Fix Ready: .htaccess, @csrf, .env.production</div>
+      <div class="ok">  ✓ Exported: report.html (PDF), report.sarif, pr-comment.md</div>
+    </div>
+  </section>
+
+  <section id="features" class="section">
+    <div class="section-head">
+      <h2>12 وحدة دفاعية في أداة واحدة بدون تعقيد</h2>
+      <p>مصممة خصيصاً لمطوري الويب ووكالات البرمجة لتقليل المخاطر المعروفة قبل التسليم النهائي.</p>
+    </div>
+    <div class="grid-3">
+      <div class="card">
+        <h3>تحليل كود + Cross-File Taint</h3>
+        <p>محلل AST لبايثون وعازل تعليقات لـ PHP/JS مع تتبع تدفق مدخلات المستخدم عبر الملفات (Controller ← Service).</p>
+      </div>
+      <div class="card">
+        <h3>فحص التبعيات (OSV.dev + Cache)</h3>
+        <p>يفحص composer.lock و package-lock.json و requirements.txt ويعرض درجة الخطورة الفعلية وأقرب إصدار آمن للترقية.</p>
+      </div>
+      <div class="card">
+        <h3>إصلاح تلقائي آمن (Auto-Fix Diff)</h3>
+        <p>يولّد Unified Diff جاهزاً لإضافة @csrf، ترويسات الأمان، Options -Indexes، وتعطيل APP_DEBUG في الإنتاج.</p>
+      </div>
+      <div class="card">
+        <h3>مولد اختبارات الصلاحيات (Laravel)</h3>
+        <p>يستخرج مصفوفة الصلاحيات كاملة ويولّد اختبارات PHPUnit جاهزة للتحقق من المسارات المحمية وقالب IDOR.</p>
+      </div>
+      <div class="card">
+        <h3>تقارير White-Label + OWASP ASVS</h3>
+        <p>تقارير HTML/PDF بشعار شركتك (عربي RTL أو إنجليزي LTR) مع قائمة تحقق OWASP ASVS v4.0 وتوقيع المراجع.</p>
+      </div>
+      <div class="card">
+        <h3>جاهز لـ CI/CD و VS Code</h3>
+        <p>بوابة GitHub PR مع تعليق تلقائي، رفع SARIF إلى GitHub Code Scanning، وإضافة VS Code للتنبيه الفوري.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="frameworks" class="section">
+    <div class="section-head">
+      <h2>تغطية متخصصة لأشهر أطر العمل</h2>
+      <p>Laravel • Next.js • Express.js • Django • WordPress • Python • Docker • Apache/Nginx • TLS/SSL</p>
+    </div>
+  </section>
+
+  <section id="opensource" class="section">
+    <div class="section-head">
+      <h2>مفتوح المصدر ومجاني 100% تحت رخصة MIT</h2>
+      <p>جميع الوحدات الـ 12 والتقارير ولوحة التحكم وإضافة VS Code متاحة مجاناً بالكامل للمطورين والفرق والطلاب.</p>
+    </div>
+    <div class="pricing">
+      <div class="price-card featured">
+        <div>
+          <h3>Seven Tech Amamn — Open Source (MIT)</h3>
+          <div class="price">$0 <small>/ مجاني بالكامل للأبد</small></div>
+          <ul class="feat">
+            <li>جميع الوحدات الدفاعية الـ 12 + Cross-File Taint</li>
+            <li>لوحة التحكم المحلية (RTL) + منحنى تطور الأمان + محفظة المشاريع</li>
+            <li>تقارير White-Label (عربي/إنجليزي + PDF) + قائمة OWASP ASVS</li>
+            <li>Auto-Fix Diff + مولد اختبارات أمان Laravel + بوابة GitHub PR</li>
+            <li>إضافة VS Code + تنبيهات Webhook + قواعد .amamn.yml المخصصة</li>
+          </ul>
+        </div>
+        <a class="btn btn-primary" href="#quickstart" style="text-align:center;">ابدأ التثبيت والاستخدام الآن</a>
+      </div>
+    </div>
+  </section>
+
+  <section id="quickstart" class="section">
+    <div class="card" style="text-align:center;">
+      <h2 style="margin-top:0;">جاهز لتأمين مشروعك القادم قبل النشر؟</h2>
+      <p style="color:var(--muted);margin-bottom:18px;">شغّل الفحص الأول محلياً في أقل من دقيقة — الكود لا يغادر جهازك أبداً.</p>
+      <code dir="ltr" style="background:#020617;padding:12px 20px;border-radius:10px;display:inline-block;border:1px solid var(--border);color:#5eead4;">
+        seven-tech-amamn init --with-ci &amp;&amp; seven-tech-amamn ui --port 8787
+      </code>
+    </div>
+  </section>
+
+  <footer>
+    © 2026 Seven Tech Amamn — بوابة تدقيق دفاعي قبل النشر لتقليل المخاطر المعروفة (ليست بديلاً عن المراجعة الأمنية البشرية للأنظمة الحساسة).
+  </footer>
+</body>
+</html>

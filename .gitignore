@@ -11,4 +11,5 @@ venv/
 *.sarif
 *.html
 !src/seven_tech_amamn/web_ui/index.html
+!landing/index.html
 .DS_Store
