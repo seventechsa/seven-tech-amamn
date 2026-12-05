@@ -14,13 +14,16 @@ from .history_store import HistoryStore
 from .notifications import send_webhook_notification
 from .onboarding import init_project, run_doctor
 from .pr_comment import export_pr_comment
+from .precommit import install_precommit_hook, scan_staged_files
 from .reporting import (
     build_summary,
     exceeds_fail_threshold,
     export_html,
     export_sarif,
+    export_svg_badge,
     format_console_summary,
 )
+from .sbom import export_sbom, generate_cyclonedx_sbom
 from .web_ui import run_web_ui
 
 
@@ -63,6 +66,7 @@ def build_parser() -> argparse.ArgumentParser:
     scan_p.add_argument("--html-out", help="مسار حفظ تقرير HTML")
     scan_p.add_argument("--sarif-out", help="مسار حفظ تقرير SARIF 2.1.0")
     scan_p.add_argument("--pr-comment-out", help="مسار حفظ تعليق Markdown جاهز لـ GitHub Pull Request")
+    scan_p.add_argument("--badge-out", help="مسار حفظ شارة الأمان SVG Badge لتضمينها في README")
     scan_p.add_argument("--include-asvs", action="store_true", help="تضمين قائمة OWASP ASVS (مع التوقيعات المحفوظة) داخل تقرير HTML")
     scan_p.add_argument("--webhook-url", help="رابط Slack/Discord/Webhook لإرسال ملخص النتيجة (بدون الكود)")
 
@@ -113,6 +117,18 @@ def build_parser() -> argparse.ArgumentParser:
     doc_p = subparsers.add_parser("doctor", help="فحص جاهزية البيئة والاتصال بـ OSV وقاعدة SQLite ودقة Benchmark")
     doc_p.add_argument("--offline", action="store_true", help="تخطي فحص الاتصال بـ OSV.dev")
 
+    # sbom subcommand
+    sbom_p = subparsers.add_parser("sbom", help="توليد قائمة مكونات البرمجيات القياسية CycloneDX 1.5 SBOM")
+    sbom_p.add_argument("--path", default=".", help="مسار مجلد المشروع")
+    sbom_p.add_argument("--out", help="مسار حفظ ملف SBOM (مثل sbom.cdx.json)")
+
+    # install-hook & pre-commit subcommands
+    hook_p = subparsers.add_parser("install-hook", help="تثبيت حارس Git Pre-Commit Hook لفحص الملفات المجهّزة تلقائياً")
+    hook_p.add_argument("--path", default=".", help="مسار مستودع Git المحلي")
+
+    pc_p = subparsers.add_parser("pre-commit", help="فحص الملفات المجهّزة في Git (Staged Files) قبل الـ Commit")
+    pc_p.add_argument("--path", default=".", help="مسار مستودع Git المحلي")
+
     return parser
 
 
@@ -132,6 +148,30 @@ def main(argv=None) -> None:
         res = run_doctor(check_network=not args.offline)
         print(json.dumps(res, ensure_ascii=False, indent=2))
         sys.exit(0 if res["overall_healthy"] else 1)
+
+    if args.command == "sbom":
+        if args.out:
+            sbom = export_sbom(args.path, args.out)
+            print(f"تم توليد ملف CycloneDX 1.5 SBOM ({len(sbom['components'])} مكتبة) في: {args.out}")
+        else:
+            print(json.dumps(generate_cyclonedx_sbom(args.path), ensure_ascii=False, indent=2))
+        sys.exit(0)
+
+    if args.command == "install-hook":
+        hp = install_precommit_hook(args.path)
+        print(f"تم تثبيت حارس Pre-Commit بنجاح في: {hp}")
+        sys.exit(0)
+
+    if args.command == "pre-commit":
+        staged_findings = scan_staged_files(args.path)
+        if not staged_findings:
+            print("Seven Tech Amamn Pre-Commit: OK (لا توجد أسرار أو ثغرات عالية في الملفات المجهّزة).")
+            sys.exit(0)
+        print(f"Seven Tech Amamn Pre-Commit: تم منع الـ Commit لوجود {len(staged_findings)} ملاحظة حرجة/عالية:", file=sys.stderr)
+        for f in staged_findings:
+            loc = f"{f.location}:{f.line}" if f.line else (f.location or "-")
+            print(f"  - [{f.severity}] ({f.check}) {loc}: {f.message}", file=sys.stderr)
+        sys.exit(2)
 
     if args.command == "ui":
         run_web_ui(port=args.port, db_path=args.db_path, api_key=args.api_key)
@@ -238,6 +278,8 @@ def main(argv=None) -> None:
             export_sarif(findings, args.sarif_out)
         if args.pr_comment_out:
             export_pr_comment(summary, args.pr_comment_out)
+        if args.badge_out:
+            export_svg_badge(summary, args.badge_out)
         if args.webhook_url:
             send_webhook_notification(args.webhook_url, summary, project_name=args.project_name)
 

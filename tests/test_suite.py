@@ -13,7 +13,9 @@ from seven_tech_amamn.history_store import HistoryStore
 from seven_tech_amamn.notifications import build_webhook_payload
 from seven_tech_amamn.onboarding import init_project, run_doctor
 from seven_tech_amamn.pr_comment import render_pr_comment
-from seven_tech_amamn.reporting import build_summary, export_html, export_sarif
+from seven_tech_amamn.precommit import install_precommit_hook
+from seven_tech_amamn.reporting import build_summary, export_html, export_sarif, export_svg_badge
+from seven_tech_amamn.sbom import export_sbom
 from seven_tech_amamn.scanners.http_auditor import validate_local_url
 from seven_tech_amamn.scanners.sast_scanner import scan_source_content
 
@@ -261,6 +263,50 @@ class SevenTechAmamnTestSuite(unittest.TestCase):
         doc = run_doctor(check_network=False)
         self.assertTrue(doc["overall_healthy"])
         self.assertEqual(doc["benchmark_f1"], 1.0)
+
+    def test_v24_sbom_openapi_precommit_hook_and_svg_badge(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / ".git" / "hooks").mkdir(parents=True)
+            (root / "requirements.txt").write_text("requests==2.31.0\nflask==3.0.0\n", encoding="utf-8")
+            (root / "openapi.json").write_text(
+                json.dumps(
+                    {
+                        "openapi": "3.0.3",
+                        "servers": [{"url": "http://api.example.com"}],
+                        "paths": {"/users": {"post": {"summary": "Create user"}}},
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            # 1. OpenAPI auditor
+            findings = run_all_scanners(project_path=str(root), offline=True, skip_git=True)
+            checks = {f.check for f in findings}
+            self.assertIn("openapi-http-server", checks)
+            self.assertIn("openapi-missing-security-schemes", checks)
+            self.assertIn("openapi-unauthenticated-mutation", checks)
+
+            # 2. CycloneDX 1.5 SBOM
+            sbom_out = root / "sbom.cdx.json"
+            sbom = export_sbom(str(root), str(sbom_out))
+            self.assertEqual(sbom["bomFormat"], "CycloneDX")
+            self.assertEqual(sbom["specVersion"], "1.5")
+            self.assertEqual(len(sbom["components"]), 2)
+            self.assertTrue(sbom_out.exists())
+
+            # 3. Pre-commit hook installation
+            hook_path = install_precommit_hook(str(root))
+            self.assertTrue(hook_path.exists())
+            self.assertIn("pre-commit", hook_path.read_text(encoding="utf-8"))
+
+            # 4. SVG Security Score Badge
+            summary = build_summary(None, str(root), findings)
+            badge_out = root / "badge.svg"
+            export_svg_badge(summary, str(badge_out))
+            svg = badge_out.read_text(encoding="utf-8")
+            self.assertIn("<svg", svg)
+            self.assertIn("Seven Tech Amamn", svg)
 
 
 if __name__ == "__main__":

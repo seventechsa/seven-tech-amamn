@@ -82,6 +82,7 @@ def build_summary(
             "hygiene": module_counts.get("hygiene", 0),
             "git": module_counts.get("git", 0),
             "infra": module_counts.get("infra", 0),
+            "openapi": module_counts.get("openapi", 0),
             "prod": module_counts.get("prod", 0),
             "custom": module_counts.get("custom", 0),
         },
@@ -352,3 +353,23 @@ def format_console_summary(summary: Dict[str, Any], top_n: int = 15) -> str:
             lines.append(f"      {item['message']}")
     lines.append("=" * 64)
     return "\n".join(lines)
+
+
+def export_svg_badge(summary: Dict[str, Any], output_path: str, label: str = "Seven Tech Amamn") -> None:
+    score = int(summary.get("security_score", 0))
+    color = "#15803d" if score >= 80 else ("#d97706" if score >= 50 else "#dc2626")
+    value_text = f"{score}/100"
+    left_w = max(110, len(label) * 7 + 16)
+    right_w = 64
+    total_w = left_w + right_w
+    svg = f"""<svg xmlns="http://www.w3.org/2000/svg" width="{total_w}" height="22" role="img" aria-label="{html.escape(label)}: {value_text}">
+  <rect width="{left_w}" height="22" rx="4" fill="#0f172a"/>
+  <rect x="{left_w}" width="{right_w}" height="22" rx="4" fill="{color}"/>
+  <rect x="{left_w}" width="4" height="22" fill="{color}"/>
+  <g fill="#ffffff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="11" font-weight="700">
+    <text x="{left_w / 2:.1f}" y="15">{html.escape(label)}</text>
+    <text x="{left_w + right_w / 2:.1f}" y="15">{value_text}</text>
+  </g>
+</svg>
+"""
+    Path(output_path).write_text(svg, encoding="utf-8")

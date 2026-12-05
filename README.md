@@ -3,7 +3,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-teal.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![Dependencies: Zero](https://img.shields.io/badge/Dependencies-Zero%20External-brightgreen.svg)](#installation)
-[![Version](https://img.shields.io/badge/Version-2.3.0-informational.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-2.4.0-informational.svg)](CHANGELOG.md)
 
 **Seven Tech Amamn** is a free, open-source, **privacy-first pre-release defensive security auditor** for web developers, security students, and engineering teams.
 
@@ -26,6 +26,7 @@ It runs **100% locally** using Python's standard library (zero external dependen
 | **`prod`** | Strict production readiness profile (`--profile production`) checking `.env.production`, `php.ini`, and `nginx.conf`. |
 | **`hygiene`** | Checks `.gitignore`, `.env` secrets, and exposed sensitive files (`phpinfo.php`, SQL dumps). |
 | **`git`** | Scans recent Git commit history for leaked `.env` files or API keys/private keys (redacting secret values in reports). |
+| **`openapi`** | Audits `openapi.json` / `swagger.json` specs for unencrypted `http://` servers, missing `securitySchemes`, and unauthenticated mutating endpoints. |
 | **`infra` & `custom`** | Audits `.htaccess`, `Dockerfile`, `docker-compose.yml`, plus team-defined custom policies in `.amamn.yml` / `.amamn.json`. |
 
 ---
@@ -109,6 +110,13 @@ seven-tech-amamn asvs --path /path/to/your-project
 # View local SQLite scan history & multi-project portfolio (metadata only)
 seven-tech-amamn history
 seven-tech-amamn portfolio
+
+# Generate CycloneDX 1.5 SBOM & SVG Security Score Badge
+seven-tech-amamn sbom --path . --out sbom.cdx.json
+seven-tech-amamn scan --path . --badge-out security-badge.svg
+
+# Install fast Git Pre-Commit Security Guard (blocks secrets/High issues before commit)
+seven-tech-amamn install-hook --path .
 
 # Run built-in accuracy benchmark (Precision / Recall / F1-Score)
 seven-tech-amamn benchmark

@@ -373,10 +373,13 @@
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
-        <h1>Seven Tech Amamn — مدقق الأمان الدفاعي</h1>
-        <p>فحص الكود المصدري، تدفق البيانات، الصلاحيات، قوالب الواجهة، التبعيات (OSV)، وترويسات </p>
+        <h1 id="uiTitle">Seven Tech Amamn — مدقق الأمان الدفاعي</h1>
+        <p id="uiSubtitle">فحص الكود المصدري، تدفق البيانات، الصلاحيات، قوالب الواجهة، OpenAPI، التبعيات (OSV)، وترويسات HTTP/TLS</p>
       </div>
-      <span class="pill-local">البيئة المحلية فقط • 127.0.0.1</span>
+      <div style="display:flex;align-items:center;gap:10px;">
+        <button type="button" id="btnToggleLang" class="btn-secondary" style="padding:5px 12px;font-size:0.82rem;">English</button>
+        <span class="pill-local" id="uiLocalPill">البيئة المحلية فقط • 127.0.0.1</span>
+      </div>
     </div>
   </header>
 
@@ -840,6 +843,42 @@
 
     document.getElementById("searchInput").addEventListener("input", renderTable);
     document.getElementById("sevFilter").addEventListener("change", renderTable);
+
+    let uiLang = "ar";
+    const I18N = {
+      ar: {
+        dir: "rtl", toggle: "English",
+        title: "Seven Tech Amamn — مدقق الأمان الدفاعي",
+        sub: "فحص الكود المصدري، تدفق البيانات، الصلاحيات، قوالب الواجهة، OpenAPI، التبعيات (OSV)، وترويسات HTTP/TLS",
+        pill: "البيئة المحلية فقط • 127.0.0.1",
+        scan: "بدء الفحص الدفاعي", bench: "القياس الأكاديمي (Benchmark)",
+        hist: "سجل الفحوصات", fix: "معاينة Auto-Fix", asvs: "قائمة OWASP ASVS", port: "محفظة المشاريع",
+      },
+      en: {
+        dir: "ltr", toggle: "عربي",
+        title: "Seven Tech Amamn — Defensive Security Auditor",
+        sub: "Source Code SAST/AST, Cross-File Taint, Access Control, OpenAPI, Dependencies (OSV), and HTTP/TLS Headers",
+        pill: "Local Dashboard • 127.0.0.1",
+        scan: "Run Security Audit", bench: "Benchmark",
+        hist: "Scan History", fix: "Auto-Fix Diff", asvs: "OWASP ASVS", port: "Portfolio",
+      },
+    };
+    document.getElementById("btnToggleLang").addEventListener("click", () => {
+      uiLang = uiLang === "ar" ? "en" : "ar";
+      const t = I18N[uiLang];
+      document.documentElement.lang = uiLang;
+      document.documentElement.dir = t.dir;
+      document.getElementById("btnToggleLang").textContent = t.toggle;
+      document.getElementById("uiTitle").textContent = t.title;
+      document.getElementById("uiSubtitle").textContent = t.sub;
+      document.getElementById("uiLocalPill").textContent = t.pill;
+      document.getElementById("btnScan").textContent = t.scan;
+      document.getElementById("btnBenchmark").textContent = t.bench;
+      document.getElementById("btnHistory").textContent = t.hist;
+      document.getElementById("btnFixPreview").textContent = t.fix;
+      document.getElementById("btnAsvs").textContent = t.asvs;
+      document.getElementById("btnPortfolio").textContent = t.port;
+    });
   </script>
 </body>
 

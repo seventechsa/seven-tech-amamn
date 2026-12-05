@@ -11,6 +11,7 @@ from .scanners.http_auditor import audit_http_headers
 from .scanners.hygiene_checker import check_project_hygiene
 from .scanners.infra_auditor import audit_infra_configs
 from .scanners.laravel_auditor import audit_laravel_project
+from .scanners.openapi_auditor import audit_openapi_specs
 from .scanners.php_taint import scan_php_taint_directory
 from .scanners.production_auditor import audit_production_readiness
 from .scanners.sast_scanner import scan_source_directory
@@ -38,6 +39,7 @@ def run_all_scanners(
         findings.extend(scan_dependencies(project_path, offline=offline))
         findings.extend(check_project_hygiene(project_path))
         findings.extend(audit_infra_configs(project_path))
+        findings.extend(audit_openapi_specs(project_path))
         findings.extend(scan_with_custom_rules(project_path))
         if profile == "production":
             findings.extend(audit_production_readiness(project_path))
