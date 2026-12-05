@@ -418,21 +418,21 @@
     <div id="loadingBox" class="alert alert-loading" role="status">جارٍ تشغيل الفحص الدفاعي وتحليل الملفات والتبعيات...
     </div>
 
-    <section id="portfolioPanel" class="panel hidden" aria-label="محفظة المشاريع">
+    <section id="portfolioPanel" class="panel hidden" aria-label="Portfolio">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-        <h2 style="margin:0;font-size:1.08rem;">محفظة المشاريع للفرق (Multi-Project Portfolio)</h2>
-        <button type="button" class="btn-secondary"
+        <h2 style="margin:0;font-size:1.08rem;" data-i18n="hPortfolio">محفظة المشاريع للفرق (Multi-Project Portfolio)</h2>
+        <button type="button" class="btn-secondary" data-i18n="btnClose"
           onclick="document.getElementById('portfolioPanel').classList.add('hidden')">إغلاق</button>
       </div>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
-              <th>المشروع</th>
-              <th>آخر درجة أمان</th>
-              <th>التغيّر</th>
+              <th data-i18n="thProject">المشروع</th>
+              <th data-i18n="thLastScore">آخر درجة أمان</th>
+              <th data-i18n="thDelta">التغيّر</th>
               <th>Critical / High</th>
-              <th>عدد الفحوصات</th>
+              <th data-i18n="thScans">عدد الفحوصات</th>
             </tr>
           </thead>
           <tbody id="portfolioBody"></tbody>
@@ -440,20 +440,20 @@
       </div>
     </section>
 
-    <section id="asvsPanel" class="panel hidden" aria-label="قائمة التحقق OWASP ASVS">
+    <section id="asvsPanel" class="panel hidden" aria-label="OWASP ASVS">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-        <h2 style="margin:0;font-size:1.08rem;">قائمة التحقق الموجهة قبل النشر (OWASP ASVS v4.0)</h2>
-        <button type="button" class="btn-secondary"
+        <h2 style="margin:0;font-size:1.08rem;" data-i18n="hAsvs">قائمة التحقق الموجهة قبل النشر (OWASP ASVS v4.0)</h2>
+        <button type="button" class="btn-secondary" data-i18n="btnClose"
           onclick="document.getElementById('asvsPanel').classList.add('hidden')">إغلاق</button>
       </div>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
-              <th>البند</th>
-              <th>الفئة</th>
-              <th>المعيار الأمني</th>
-              <th>الحالة / الاعتماد</th>
+              <th data-i18n="thItem">البند</th>
+              <th data-i18n="thCat">الفئة</th>
+              <th data-i18n="thControl">المعيار الأمني</th>
+              <th data-i18n="thStatus">الحالة / الاعتماد</th>
             </tr>
           </thead>
           <tbody id="asvsBody"></tbody>
@@ -461,19 +461,19 @@
       </div>
     </section>
 
-    <section id="benchmarkPanel" class="panel hidden" aria-label="نتائج القياس الأكاديمي">
+    <section id="benchmarkPanel" class="panel hidden" aria-label="Benchmark">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-        <h2 style="margin:0;font-size:1.08rem;">نتائج القياس الأكاديمي (Benchmark Suite)</h2>
-        <button type="button" class="btn-secondary"
+        <h2 style="margin:0;font-size:1.08rem;" data-i18n="hBenchmark">نتائج القياس الأكاديمي (Benchmark Suite)</h2>
+        <button type="button" class="btn-secondary" data-i18n="btnClose"
           onclick="document.getElementById('benchmarkPanel').classList.add('hidden')">إغلاق</button>
       </div>
       <div id="benchmarkKpis" class="kpi-grid"></div>
     </section>
 
-    <section id="historyPanel" class="panel hidden" aria-label="سجل الفحوصات السابقة">
+    <section id="historyPanel" class="panel hidden" aria-label="History">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-        <h2 style="margin:0;font-size:1.08rem;">سجل الفحوصات وتطور الأمان (SQLite Metadata Only)</h2>
-        <button type="button" class="btn-secondary"
+        <h2 style="margin:0;font-size:1.08rem;" data-i18n="hHistory">سجل الفحوصات وتطور الأمان (SQLite Metadata Only)</h2>
+        <button type="button" class="btn-secondary" data-i18n="btnClose"
           onclick="document.getElementById('historyPanel').classList.add('hidden')">إغلاق</button>
       </div>
       <div id="trendChartWrap" style="margin-bottom:16px;"></div>
@@ -481,10 +481,10 @@
         <table>
           <thead>
             <tr>
-              <th>التاريخ</th>
-              <th>المشروع</th>
-              <th>درجة الأمان</th>
-              <th>الإجمالي</th>
+              <th data-i18n="thDate">التاريخ</th>
+              <th data-i18n="thProject">المشروع</th>
+              <th data-i18n="thScore">درجة الأمان</th>
+              <th data-i18n="thTotal">الإجمالي</th>
               <th>Critical / High</th>
             </tr>
           </thead>
@@ -493,10 +493,10 @@
       </div>
     </section>
 
-    <section id="fixPanel" class="panel hidden" aria-label="معاينة الإصلاحات التلقائية">
+    <section id="fixPanel" class="panel hidden" aria-label="Auto-Fix">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-        <h2 style="margin:0;font-size:1.08rem;">معاينة الإصلاحات الآمنة المقترحة (Auto-Fix Diff)</h2>
-        <button type="button" class="btn-secondary"
+        <h2 style="margin:0;font-size:1.08rem;" data-i18n="hFix">معاينة الإصلاحات الآمنة المقترحة (Auto-Fix Diff)</h2>
+        <button type="button" class="btn-secondary" data-i18n="btnClose"
           onclick="document.getElementById('fixPanel').classList.add('hidden')">إغلاق</button>
       </div>
       <div id="fixBody"></div>
@@ -510,7 +510,7 @@
           <div class="toolbar-filters">
             <input id="searchInput" type="text" placeholder="ابحث بالملف أو CWE أو النص..." />
             <select id="sevFilter">
-              <option value="ALL">جميع مستويات الخطورة</option>
+              <option value="ALL" data-i18n="optAllSev">جميع مستويات الخطورة</option>
               <option value="Critical">Critical</option>
               <option value="High">High</option>
               <option value="Medium">Medium</option>
@@ -551,9 +551,8 @@
       </div>
     </section>
 
-    <section id="emptyState" class="panel empty-state">
-      أدخل مسار مشروعك المحلي أو رابط <code></code> ثم اضغط <strong>بدء الفحص الدفاعي</strong> لعرض
-      التقرير التفاعلي.
+    <section id="emptyState" class="panel empty-state" data-i18n="emptyState">
+      أدخل مسار مشروعك المحلي أو رابط الموقع ثم اضغط «بدء الفحص الدفاعي» لعرض التقرير التفاعلي.
     </section>
   </main>
 
@@ -592,7 +591,7 @@
       });
 
       if (!filtered.length) {
-        body.innerHTML = '<tr><td colspan="6" style="text-align:center;color:#64748b;">لا توجد ملاحظات مطابقة للفلتر الحالي.</td></tr>';
+        body.innerHTML = `<tr><td colspan="6" style="text-align:center;color:#64748b;">${esc(I18N[uiLang].noMatch)}</td></tr>`;
         return;
       }
 
@@ -620,7 +619,7 @@
       const scoreColor = data.security_score >= 80 ? "#15803d" : (data.security_score >= 50 ? "#b45309" : "#b91c1c");
       const s = data.by_severity;
       document.getElementById("kpiGrid").innerHTML = `
-        <div class="kpi"><div class="label">درجة الأمان</div><div class="val" dir="ltr" style="color:${scoreColor}">${data.security_score} / 100</div></div>
+        <div class="kpi"><div class="label" data-i18n="scoreLbl">${esc(I18N[uiLang].scoreLbl)}</div><div class="val" dir="ltr" style="color:${scoreColor}">${data.security_score} / 100</div></div>
         <div class="kpi"><div class="label">Critical</div><div class="val" style="color:var(--critical)">${s.Critical}</div></div>
         <div class="kpi"><div class="label">High</div><div class="val" style="color:var(--high)">${s.High}</div></div>
         <div class="kpi"><div class="label">Medium</div><div class="val" style="color:var(--medium)">${s.Medium}</div></div>
@@ -629,7 +628,7 @@
       `;
 
       const mods = data.by_module || {};
-      const chips = [`<button type="button" class="chip active" data-mod="ALL">الكل (${allFindings.length})</button>`];
+      const chips = [`<button type="button" class="chip active" data-mod="ALL">${esc(I18N[uiLang].allChip)} (${allFindings.length})</button>`];
       for (const [k, v] of Object.entries(mods)) {
         if (v > 0) {
           chips.push(`<button type="button" class="chip" data-mod="${esc(k)}">${esc(k.toUpperCase())} (${v})</button>`);
@@ -853,15 +852,28 @@
         pill: "البيئة المحلية فقط • 127.0.0.1",
         scan: "بدء الفحص الدفاعي", bench: "القياس الأكاديمي (Benchmark)",
         hist: "سجل الفحوصات", fix: "معاينة Auto-Fix", asvs: "قائمة OWASP ASVS", port: "محفظة المشاريع",
-        exportHtml: "تصدير HTML/PDF",
+        exportHtml: "تصدير HTML/PDF", btnClose: "إغلاق",
         loading: "جارٍ تشغيل الفحص الدفاعي وتحليل الملفات والتبعيات...",
         searchPh: "ابحث بالملف أو CWE أو النص...",
+        wlCompanyPh: "اسم الشركة (White-Label)", wlProjectPh: "اسم المشروع (اختياري)",
         lblPath: "مسار مجلد المشروع المحلي (--path)",
         lblUrl: "رابط الموقع اختيارياً (--url — فحص ترويسات HTTP السلبي)",
         optProd: "وضع جاهزية الإنتاج (Production Profile)",
         optOffline: "وضع غير متصل (تخطي OSV.dev)",
         optSkipGit: "تخطي فحص سجل Git التاريخي",
+        optAllSev: "جميع مستويات الخطورة",
         thSev: "الخطورة", thMod: "الوحدة", thLoc: "الموقع", thMsg: "الملاحظة", thRec: "التوصية الدفاعية",
+        hPortfolio: "محفظة المشاريع للفرق (Multi-Project Portfolio)",
+        hAsvs: "قائمة التحقق الموجهة قبل النشر (OWASP ASVS v4.0)",
+        hBenchmark: "نتائج القياس الأكاديمي (Benchmark Suite)",
+        hHistory: "سجل الفحوصات وتطور الأمان (SQLite Metadata Only)",
+        hFix: "معاينة الإصلاحات الآمنة المقترحة (Auto-Fix Diff)",
+        thProject: "المشروع", thLastScore: "آخر درجة أمان", thDelta: "التغيّر", thScans: "عدد الفحوصات",
+        thItem: "البند", thCat: "الفئة", thControl: "المعيار الأمني", thStatus: "الحالة / الاعتماد",
+        thDate: "التاريخ", thScore: "درجة الأمان", thTotal: "الإجمالي",
+        emptyState: "أدخل مسار مشروعك المحلي أو رابط الموقع ثم اضغط «بدء الفحص الدفاعي» لعرض التقرير التفاعلي.",
+        allChip: "الكل", scoreLbl: "درجة الأمان", totalCases: "إجمالي الحالات",
+        noMatch: "لا توجد ملاحظات مطابقة للفلتر الحالي.",
       },
       en: {
         dir: "ltr", toggle: "عربي",
@@ -870,15 +882,28 @@
         pill: "Local Dashboard • 127.0.0.1",
         scan: "Run Security Audit", bench: "Benchmark",
         hist: "Scan History", fix: "Auto-Fix Diff", asvs: "OWASP ASVS", port: "Portfolio",
-        exportHtml: "Export HTML/PDF",
+        exportHtml: "Export HTML/PDF", btnClose: "Close",
         loading: "Running defensive security audit and analyzing files & dependencies...",
         searchPh: "Search by file, CWE, or message...",
+        wlCompanyPh: "Company Name (White-Label)", wlProjectPh: "Project Name (optional)",
         lblPath: "Local Project Directory (--path)",
         lblUrl: "Target URL optional (--url — Passive HTTP/TLS Header Check)",
         optProd: "Production Readiness Profile",
         optOffline: "Offline Mode (skip OSV.dev)",
         optSkipGit: "Skip Git History Secret Scan",
+        optAllSev: "All Severities",
         thSev: "Severity", thMod: "Module", thLoc: "Location", thMsg: "Finding", thRec: "Remediation",
+        hPortfolio: "Multi-Project Portfolio",
+        hAsvs: "Pre-Release Guided Checklist (OWASP ASVS v4.0)",
+        hBenchmark: "Academic Benchmark Results",
+        hHistory: "Scan History & Security Trend (SQLite Metadata Only)",
+        hFix: "Proposed Safe Auto-Fix Diffs",
+        thProject: "Project", thLastScore: "Latest Score", thDelta: "Delta", thScans: "Scans",
+        thItem: "ID", thCat: "Category", thControl: "Security Control", thStatus: "Status / Sign-Off",
+        thDate: "Timestamp", thScore: "Security Score", thTotal: "Total",
+        emptyState: "Enter a local project path or target URL, then click 'Run Security Audit' to view the interactive report.",
+        allChip: "All", scoreLbl: "Security Score", totalCases: "Total Cases",
+        noMatch: "No findings match the current filter.",
       },
     };
     document.getElementById("btnToggleLang").addEventListener("click", () => {
@@ -899,6 +924,8 @@
       document.getElementById("btnExportHtml").textContent = t.exportHtml;
       document.getElementById("loadingBox").textContent = t.loading;
       document.getElementById("searchInput").placeholder = t.searchPh;
+      document.getElementById("wlCompany").placeholder = t.wlCompanyPh;
+      document.getElementById("wlProject").placeholder = t.wlProjectPh;
       document.getElementById("wlLang").value = uiLang;
       document.querySelectorAll("[data-i18n]").forEach((el) => {
         const key = el.getAttribute("data-i18n");
