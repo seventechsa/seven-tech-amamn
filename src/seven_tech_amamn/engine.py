@@ -28,7 +28,24 @@ def run_all_scanners(
 ) -> List[Finding]:
     findings: List[Finding] = []
     if target_url:
-        findings.extend(audit_http_headers(target_url))
+        try:
+            findings.extend(audit_http_headers(target_url))
+        except Exception as exc:
+            if not project_path:
+                raise
+            # Partial results: do not abort source-code scan when optional URL fails
+            findings.append(
+                Finding(
+                    module="http",
+                    check="http-target-unreachable",
+                    severity="Medium",
+                    cwe="CWE-703",
+                    owasp="A05:2021-Security Misconfiguration",
+                    message=f"تعذر إتمام فحص الرابط ({target_url}) — تم استكمال فحص الكود المصدري: {exc}",
+                    recommendation="تحقق من صحة الرابط وإمكانية الوصول إليه ثم أعد فحص ترويسات HTTP.",
+                    location=target_url,
+                )
+            )
     if project_path:
         findings.extend(scan_source_directory(project_path))
         findings.extend(scan_php_taint_directory(project_path))

@@ -1,10 +1,16 @@
 import json
 import os
+import secrets
 import subprocess
 import tempfile
+import threading
 import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 
+from seven_tech_amamn import web_ui
 from seven_tech_amamn.access_matrix import extract_access_matrix, generate_laravel_security_tests
 from seven_tech_amamn.asvs_checklist import evaluate_asvs_checklist
 from seven_tech_amamn.autofix import PatchProposal, apply_proposals, generate_autofix_proposals
@@ -19,6 +25,7 @@ from seven_tech_amamn.pr_comment import render_pr_comment
 from seven_tech_amamn.precommit import install_precommit_hook, scan_staged_files
 from seven_tech_amamn.reporting import build_summary, export_html, export_sarif, export_svg_badge
 from seven_tech_amamn.sbom import export_sbom
+from seven_tech_amamn.scanners.custom_rules import _is_safe_regex
 from seven_tech_amamn.scanners.http_auditor import _SafeRedirectHandler, validate_http_url, validate_local_url
 from seven_tech_amamn.scanners.sast_scanner import scan_source_content
 from seven_tech_amamn.scanners.sca_scanner import collect_dependencies
@@ -381,6 +388,98 @@ class SevenTechAmamnTestSuite(unittest.TestCase):
             )
             self.assertFalse(vsc_pkg["capabilities"]["untrustedWorkspaces"]["supported"])
             self.assertEqual(vsc_pkg["contributes"]["configuration"]["properties"]["amamn.cliCommand"]["scope"], "application")
+
+    def test_v27_ui_auth_no_html_token_partial_results_and_redos(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            base = Path(tmpdir)
+
+            # 1. Partial results when optional URL fails (SSRF blocked) + source still scanned
+            proj = base / "p"
+            proj.mkdir()
+            (proj / "bad.php").write_text("<?php eval($x);\n", encoding="utf-8")
+            findings = run_all_scanners(
+                target_url="http://169.254.169.254/latest/meta-data/",
+                project_path=str(proj),
+                offline=True,
+                skip_git=True,
+            )
+            checks = {f.check for f in findings}
+            self.assertIn("http-target-unreachable", checks)
+            self.assertIn("dangerous-eval", checks)
+
+            # 2. Baseline distinguishes different evidence on the exact same line & severity
+            f1 = Finding("sast", "hardcoded-secret", "Critical", "CWE-798", "A07", "evidence A", "r", "a.php", 5)
+            f2 = Finding("sast", "hardcoded-secret", "Critical", "CWE-798", "A07", "evidence B", "r", "a.php", 5)
+            bf = base / "b.json"
+            save_baseline([f1], str(bf))
+            rem, sup = filter_against_baseline([f2], str(bf))
+            self.assertEqual(len(rem), 1)
+            self.assertEqual(sup, 0)
+
+            # 3. ReDoS guard rejects nested quantifiers
+            self.assertFalse(_is_safe_regex("(a+)+$"))
+            self.assertTrue(_is_safe_regex(r"\bdd\s*\("))
+
+            # 4. Pre-commit -z catches special filenames with spaces/quotes
+            gp = base / "g"
+            gp.mkdir()
+            subprocess.run(["git", "init", "-q"], cwd=str(gp), check=True)
+            special = gp / "my 'file' name.php"
+            special.write_text("<?php eval($x);\n", encoding="utf-8")
+            subprocess.run(["git", "add", "--", special.name], cwd=str(gp), check=True)
+            self.assertTrue(any(f.check == "dangerous-eval" for f in scan_staged_files(str(gp))))
+
+            # 5. Web UI: GET / NEVER leaks token, /api/history returns 401 unauthenticated, login sets HttpOnly cookie
+            ui_key = secrets.token_urlsafe(16)
+            web_ui.HISTORY_STORE = HistoryStore(db_path=str(base / "ui.db"))
+            web_ui.REQUIRED_API_KEY = ui_key
+            server = ThreadingHTTPServer(("127.0.0.1", 0), web_ui.AuditorRequestHandler)
+            port = server.server_address[1]
+            web_ui.BOUND_PORT = port
+            t = threading.Thread(target=server.serve_forever, daemon=True)
+            t.start()
+            direct_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            try:
+                with direct_opener.open(f"http://127.0.0.1:{port}/", timeout=5) as resp:
+                    html_page = resp.read().decode("utf-8")
+                    self.assertNotIn(ui_key, html_page)
+
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    direct_opener.open(f"http://127.0.0.1:{port}/api/history", timeout=5)
+                self.assertEqual(ctx.exception.code, 401)
+                ctx.exception.close()
+
+                login_req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/auth/login",
+                    data=json.dumps({"token": ui_key}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with direct_opener.open(login_req, timeout=5) as lresp:
+                    set_cookie = lresp.headers.get("Set-Cookie", "")
+                    self.assertIn("HttpOnly", set_cookie)
+                    self.assertIn("SameSite=Strict", set_cookie)
+                    cookie_pair = set_cookie.split(";", 1)[0]
+
+                auth_req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/history",
+                    headers={"Cookie": cookie_pair},
+                )
+                with direct_opener.open(auth_req, timeout=5) as aresp:
+                    self.assertEqual(aresp.status, 200)
+            finally:
+                server.shutdown()
+                server.server_close()
+
+            # 6. Packaged CI template enforces --strict-sca
+            tpl_text = (
+                Path(__file__).resolve().parent.parent
+                / "src"
+                / "seven_tech_amamn"
+                / "templates"
+                / "github-pr-gate.yml"
+            ).read_text(encoding="utf-8")
+            self.assertIn("--strict-sca", tpl_text)
 
 
 if __name__ == "__main__":

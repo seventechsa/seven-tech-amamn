@@ -213,7 +213,12 @@ def scan_dependencies(
         )
         return findings
 
-    cache_path = Path(cache_file) if cache_file else Path(__file__).resolve().parent.parent / ".auditor_osv_cache.json"
+    cache_path = (
+        Path(cache_file)
+        if cache_file
+        else (Path.home() / ".seven_tech_amamn" / "osv_cache.json")
+    )
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
     cache = _load_cache(cache_path)
     fetch_budget = [MAX_DETAIL_FETCHES]
 
@@ -251,6 +256,22 @@ def scan_dependencies(
             return findings
 
         results = body.get("results", [])
+        if len(results) != len(chunk):
+            findings.append(
+                Finding(
+                    module="sca",
+                    check="sca-osv-incomplete-response",
+                    severity="High" if strict_sca else "Medium",
+                    cwe="CWE-1104",
+                    owasp="A06:2021-Vulnerable and Outdated Components",
+                    message=f"استجابة OSV.dev غير مكتملة ({len(results)} من أصل {len(chunk)} مكتبة).",
+                    recommendation="أعد تشغيل الفحص أو استخدم composer audit / npm audit للتحقق الكامل.",
+                    location=str(Path(project_path).name),
+                )
+            )
+            if len(results) < len(chunk):
+                results = list(results) + [{}] * (len(chunk) - len(results))
+
         for (eco, name, ver, src_file), res in zip(chunk, results):
             vulns = res.get("vulns") or []
             if not vulns:

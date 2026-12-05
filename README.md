@@ -3,7 +3,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-teal.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![Dependencies: Zero](https://img.shields.io/badge/Dependencies-Zero%20External-brightgreen.svg)](#installation)
-[![Version](https://img.shields.io/badge/Version-2.5.0-informational.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-2.7.0-informational.svg)](CHANGELOG.md)
 
 **Seven Tech Amamn** is a free, open-source, **privacy-first pre-release defensive security auditor** for web developers, security students, and engineering teams.
 
@@ -39,9 +39,6 @@ Requires **Python 3.10+** (no third-party packages required):
 git clone https://github.com/seventechsa/seven-tech-amamn.git
 cd seven-tech-amamn
 pip install -e .
-
-# Optional: install deep tree-sitter AST extras
-pip install -e ".[ast]"
 
 # Or run via Docker (zero Python setup required)
 docker build -t seven-tech-amamn .

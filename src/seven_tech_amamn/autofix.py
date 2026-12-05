@@ -1,4 +1,6 @@
 import difflib
+import errno
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -195,12 +197,23 @@ def generate_autofix_proposals(project_path: str, findings: List[Finding]) -> Li
 def apply_proposals(proposals: List[PatchProposal], project_path: str | None = None) -> int:
     applied = 0
     root = Path(project_path).resolve() if project_path else None
+    o_nofollow = getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | o_nofollow
+
     for prop in proposals:
         target = Path(prop.file_path)
         if target.is_symlink():
             raise ValueError(f"مرفوض أمنياً: لا يُسمح بالكتابة على رابط رمزي (symlink): {target}")
         if root is not None and not _is_safe_project_file(root, target):
             raise ValueError(f"مرفوض أمنياً: المسار خارج جذر المشروع أو يحتوي على رابط رمزي: {target}")
-        target.write_text(prop.new_content, encoding="utf-8")
+        # Kernel-enforced O_NOFOLLOW prevents TOCTOU symlink swaps between check and write
+        try:
+            fd = os.open(str(target), flags, 0o644)
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise ValueError(f"مرفوض أمنياً (O_NOFOLLOW): تم رصد رابط رمزي عند الكتابة: {target}") from exc
+            raise
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(prop.new_content)
         applied += 1
     return applied

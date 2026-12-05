@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.7.0 (2026-12-05) — Deep Security Gate Hardening
+- **SSRF Complete Closure:** Routed `/.well-known/security.txt` through the SSRF-safe opener and pinned validated IPs across HTTP/HTTPS/TLS connections to prevent DNS rebinding.
+- **Zero-Leak UI Auth:** Removed token exposure from `GET /` HTML and export URLs; added `POST /api/auth/login` issuing `HttpOnly; SameSite=Strict` session cookies + `Origin` CSRF validation.
+- **Pre-Commit NUL Paths:** Switched `git diff --cached` to `-z` (NUL-delimited) to prevent filename quoting/newline bypasses.
+- **Strict SCA & Writable Cache:** Enabled `--strict-sca` in GitHub PR Gate templates, checked OSV batch response length mismatches, and moved OSV cache to `~/.seven_tech_amamn/osv_cache.json` (non-root Docker compatible).
+- **Auto-Fix `O_NOFOLLOW`, Partial Results & ReDoS Guard:** Enforced kernel `O_NOFOLLOW` writes against TOCTOU, preserved source-code scan results when optional `--url` fails, included message evidence in baseline fingerprints, and blocked catastrophic nested quantifiers in custom regex rules.
+
 ## v2.6.0 (2026-12-05) — Security Hardening Release
 - **VS Code Extension Security:** Enforced Workspace Trust (`untrustedWorkspaces.supported: false`) and restricted `amamn.cliCommand` to `application` scope only.
 - **Auto-Fix Symlink Guard:** Blocked symlink traversal and out-of-root writes in both proposal generation and `--apply`.

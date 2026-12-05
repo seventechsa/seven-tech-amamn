@@ -14,18 +14,19 @@ def scan_staged_files(project_path: str) -> List[Finding]:
     if not (root / ".git").exists():
         return []
 
+    # Security: use -z (NUL-delimited) so filenames with spaces, quotes, or newlines cannot bypass checks
     proc = subprocess.run(
-        ["git", "diff", "--cached", "--name-only", "--diff-filter=ACM"],
+        ["git", "diff", "--cached", "--name-only", "-z", "--diff-filter=ACM"],
         cwd=str(root),
         capture_output=True,
-        text=True,
         check=False,
     )
     if proc.returncode != 0:
         return []
 
     findings: List[Finding] = []
-    for rel in [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]:
+    staged_paths = [p.decode("utf-8", errors="surrogateescape") for p in proc.stdout.split(b"\x00") if p]
+    for rel in staged_paths:
         fpath = root / rel
         if fpath.name == ".env" or fpath.name.startswith(".env.") and not fpath.name.endswith(".example"):
             findings.append(

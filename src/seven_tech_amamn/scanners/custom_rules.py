@@ -56,6 +56,19 @@ def load_custom_rules(project_path: str) -> List[Dict[str, Any]]:
     return []
 
 
+MAX_PATTERN_LEN = 250
+MAX_LINE_SCAN_LEN = 4096
+NESTED_QUANTIFIER_RE = re.compile(r"\([^)]*[+*][^)]*\)[+*?]")
+
+
+def _is_safe_regex(pattern_str: str) -> bool:
+    if len(pattern_str) > MAX_PATTERN_LEN:
+        return False
+    if NESTED_QUANTIFIER_RE.search(pattern_str):
+        return False
+    return True
+
+
 def scan_with_custom_rules(project_path: str) -> List[Finding]:
     rules = load_custom_rules(project_path)
     if not rules:
@@ -65,7 +78,7 @@ def scan_with_custom_rules(project_path: str) -> List[Finding]:
     compiled = []
     for r in rules:
         pattern_str = r.get("pattern")
-        if not pattern_str:
+        if not pattern_str or not isinstance(pattern_str, str) or not _is_safe_regex(pattern_str):
             continue
         try:
             regex = re.compile(pattern_str)
@@ -102,10 +115,11 @@ def scan_with_custom_rules(project_path: str) -> List[Finding]:
             for line_no, line in enumerate(content.splitlines(), start=1):
                 if "auditor-ignore" in line:
                     continue
+                bounded = line[:MAX_LINE_SCAN_LEN]
                 for rid, sev, cwe, owasp, exts, regex, msg, rec in compiled:
                     if exts and ext not in exts:
                         continue
-                    if regex.search(line):
+                    if regex.search(bounded):
                         findings.append(
                             Finding(
                                 module="custom",

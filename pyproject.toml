@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "seven-tech-amamn"
-version = "2.6.0"
+version = "2.7.0"
 description = "Pre-release defensive security auditor for developers (HTTP, SAST/AST, PHP Taint, Laravel, AuthZ, Frontend, SCA, Git, Infra)"
 readme = "README.md"
 license = { text = "MIT" }

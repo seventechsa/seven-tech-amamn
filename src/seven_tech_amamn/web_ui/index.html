@@ -384,6 +384,14 @@
   </header>
 
   <main class="container">
+    <section id="authBanner" class="panel hidden" style="border-color:var(--primary);background:#f0fdfa;">
+      <form id="loginForm" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+        <strong style="font-size:0.92rem;">🔒 أدخل رمز الجلسة الظاهر في الطرفية / Enter Terminal Access Token:</strong>
+        <input id="tokenInput" type="password" dir="ltr" placeholder="Paste Dashboard Access Token" style="max-width:300px;" />
+        <button type="submit" class="btn-primary" style="padding:8px 16px;">Unlock / فتح الجلسة</button>
+      </form>
+    </section>
+
     <section class="panel" aria-label="إعدادات الفحص">
       <form id="auditForm">
         <div class="form-grid">
@@ -559,15 +567,39 @@
   <script>
     let allFindings = [];
     let activeModule = "ALL";
-    const API_TOKEN = (document.querySelector('meta[name="amamn-token"]') || {}).content || "";
-    const SESSION_ID = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : ("sid-" + Math.random().toString(36).slice(2));
-    const apiFetch = (url, opts = {}) => {
-      const headers = Object.assign({}, opts.headers || {}, {
-        "X-API-Key": API_TOKEN,
-        "X-Session-Id": SESSION_ID,
-      });
-      return fetch(url, Object.assign({}, opts, { headers }));
+    const apiFetch = async (url, opts = {}) => {
+      const res = await fetch(url, Object.assign({ credentials: "same-origin" }, opts));
+      if (res.status === 401) {
+        document.getElementById("authBanner").classList.remove("hidden");
+      }
+      return res;
     };
+
+    // Check HttpOnly cookie auth status on load
+    fetch("/api/auth/status", { credentials: "same-origin" })
+      .then((r) => r.json())
+      .then((d) => {
+        if (!d.authenticated) document.getElementById("authBanner").classList.remove("hidden");
+      })
+      .catch(() => {});
+
+    document.getElementById("loginForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      showError("");
+      const token = document.getElementById("tokenInput").value.trim();
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token }),
+      });
+      if (res.ok) {
+        document.getElementById("tokenInput").value = "";
+        document.getElementById("authBanner").classList.add("hidden");
+      } else {
+        showError("رمز الدخول غير صحيح / Invalid access token.");
+      }
+    });
 
     const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     const bidiText = (s) => esc(s).replace(/(\$[A-Za-z0-9_>\-('",.\s)]+\)|[A-Za-z0-9_./:-]+\(\)|[A-Za-z0-9_-]+\.[a-z]{2,4})/g, '<bdi dir="ltr">$1</bdi>');
@@ -772,16 +804,14 @@
         company: document.getElementById("wlCompany").value || "Seven Tech Amamn",
         project: document.getElementById("wlProject").value || "",
         lang: document.getElementById("wlLang").value || "ar",
-        token: API_TOKEN,
-        sid: SESSION_ID,
       });
       window.location.href = `/api/export/html?${qs.toString()}`;
     });
     document.getElementById("btnExportSarif").addEventListener("click", () => {
-      window.location.href = `/api/export/sarif?token=${encodeURIComponent(API_TOKEN)}&sid=${encodeURIComponent(SESSION_ID)}`;
+      window.location.href = "/api/export/sarif";
     });
     document.getElementById("btnExportJson").addEventListener("click", () => {
-      window.location.href = `/api/export/json?token=${encodeURIComponent(API_TOKEN)}&sid=${encodeURIComponent(SESSION_ID)}`;
+      window.location.href = "/api/export/json";
     });
 
     function renderTrendChart(items) {

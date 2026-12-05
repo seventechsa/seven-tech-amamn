@@ -4,9 +4,10 @@ import sys
 import tempfile
 import urllib.parse
 from http import HTTPStatus
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Set
 
 from .asvs_checklist import evaluate_asvs_checklist
 from .autofix import generate_autofix_proposals
@@ -18,8 +19,10 @@ from .reporting import build_summary, export_html, export_sarif
 
 UI_HTML_PATH = Path(__file__).resolve().parent / "web_ui" / "index.html"
 SESSION_STATES: Dict[str, Dict[str, Any]] = {}
+AUTHENTICATED_SESSIONS: Set[str] = set()
 HISTORY_STORE: Optional[HistoryStore] = None
 REQUIRED_API_KEY: Optional[str] = None
+BOUND_PORT: int = 8787
 
 
 def _get_session_state(session_id: str) -> Dict[str, Any]:
@@ -34,18 +37,38 @@ class AuditorRequestHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:
         return
 
+    def _cookie_sid(self) -> Optional[str]:
+        raw_cookie = self.headers.get("Cookie")
+        if not raw_cookie:
+            return None
+        jar = SimpleCookie()
+        try:
+            jar.load(raw_cookie)
+        except Exception:
+            return None
+        morsel = jar.get("amamn_sid")
+        return morsel.value if morsel else None
+
     def _session_id(self) -> str:
-        qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-        sid = self.headers.get("X-Session-Id") or (qs.get("sid") or ["default"])[0]
+        sid = self._cookie_sid() or self.headers.get("X-Session-Id") or "default"
         return sid[:64]
 
-    def _send_json(self, payload: Any, status: int = HTTPStatus.OK) -> None:
+    def _send_json(
+        self,
+        payload: Any,
+        status: int = HTTPStatus.OK,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> None:
         raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Cache-Control", "no-store")
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
         self.end_headers()
         self.wfile.write(raw)
 
@@ -55,30 +78,50 @@ class AuditorRequestHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(content)))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Cache-Control", "no-store")
         if filename:
             self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
         self.end_headers()
         self.wfile.write(content)
 
-    def _check_api_auth(self) -> bool:
-        if not REQUIRED_API_KEY:
+    def _check_origin(self) -> bool:
+        origin = self.headers.get("Origin")
+        if not origin:
             return True
-        qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-        provided = self.headers.get("X-API-Key") or (qs.get("token") or [""])[0]
-        if not secrets.compare_digest(provided, REQUIRED_API_KEY):
-            self._send_json({"error": "Unauthorized: missing or invalid X-API-Key."}, HTTPStatus.UNAUTHORIZED)
+        allowed = {f"http://127.0.0.1:{BOUND_PORT}", f"http://localhost:{BOUND_PORT}"}
+        if origin not in allowed:
+            self._send_json({"error": "Forbidden: invalid Origin."}, HTTPStatus.FORBIDDEN)
             return False
         return True
 
+    def _is_authenticated(self) -> bool:
+        if not REQUIRED_API_KEY:
+            return True
+        header_key = self.headers.get("X-API-Key") or ""
+        if header_key and secrets.compare_digest(header_key, REQUIRED_API_KEY):
+            return True
+        sid = self._cookie_sid()
+        if sid and sid in AUTHENTICATED_SESSIONS:
+            return True
+        return False
+
+    def _check_api_auth(self) -> bool:
+        if self._is_authenticated():
+            return True
+        self._send_json({"error": "Unauthorized: please unlock with the terminal token."}, HTTPStatus.UNAUTHORIZED)
+        return False
+
     def do_GET(self) -> None:
+        # Serve static HTML with ZERO embedded secrets/tokens
         if self.path in ("/", "/index.html"):
             if not UI_HTML_PATH.exists():
                 self._send_json({"error": "UI file not found."}, HTTPStatus.NOT_FOUND)
                 return
-            html_str = UI_HTML_PATH.read_text(encoding="utf-8")
-            token_meta = f'<meta name="amamn-token" content="{REQUIRED_API_KEY or ""}" />'
-            html_str = html_str.replace("<head>", f"<head>\n  {token_meta}", 1)
-            self._send_file_bytes(html_str.encode("utf-8"), "text/html; charset=utf-8")
+            self._send_file_bytes(UI_HTML_PATH.read_bytes(), "text/html; charset=utf-8")
+            return
+
+        if self.path == "/api/auth/status":
+            self._send_json({"authenticated": self._is_authenticated()})
             return
 
         if self.path.startswith("/api/") and not self._check_api_auth():
@@ -205,6 +248,35 @@ class AuditorRequestHandler(BaseHTTPRequestHandler):
         self._send_json({"error": "Not found."}, HTTPStatus.NOT_FOUND)
 
     def do_POST(self) -> None:
+        if not self._check_origin():
+            return
+
+        # Login endpoint: exchanges terminal token for an HttpOnly SameSite=Strict session cookie
+        if self.path == "/api/auth/login":
+            length = int(self.headers.get("Content-Length", "0"))
+            if length <= 0 or length > 4096:
+                self._send_json({"error": "Invalid login request."}, HTTPStatus.BAD_REQUEST)
+                return
+            try:
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+            except json.JSONDecodeError:
+                self._send_json({"error": "Invalid JSON."}, HTTPStatus.BAD_REQUEST)
+                return
+            candidate = str(body.get("token") or "")
+            if not REQUIRED_API_KEY or secrets.compare_digest(candidate, REQUIRED_API_KEY):
+                sid = secrets.token_urlsafe(24)
+                AUTHENTICATED_SESSIONS.add(sid)
+                self._send_json(
+                    {"authenticated": True},
+                    HTTPStatus.OK,
+                    extra_headers={
+                        "Set-Cookie": f"amamn_sid={sid}; HttpOnly; SameSite=Strict; Path=/"
+                    },
+                )
+                return
+            self._send_json({"error": "Invalid token."}, HTTPStatus.UNAUTHORIZED)
+            return
+
         if self.path.startswith("/api/") and not self._check_api_auth():
             return
 
@@ -279,11 +351,13 @@ class AuditorRequestHandler(BaseHTTPRequestHandler):
 
 
 def run_web_ui(port: int = 8787, db_path: Optional[str] = None, api_key: Optional[str] = None) -> None:
-    global HISTORY_STORE, REQUIRED_API_KEY
+    global HISTORY_STORE, REQUIRED_API_KEY, BOUND_PORT
     HISTORY_STORE = HistoryStore(db_path=db_path)
     REQUIRED_API_KEY = api_key or secrets.token_urlsafe(24)
+    BOUND_PORT = port
     server = ThreadingHTTPServer(("127.0.0.1", port), AuditorRequestHandler)
-    print(f"Seven Tech Amamn UI running at http://127.0.0.1:{port} (API auth enabled)", flush=True)
+    print(f"Seven Tech Amamn UI running at http://127.0.0.1:{port}", flush=True)
+    print(f"Dashboard Access Token: {REQUIRED_API_KEY}", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

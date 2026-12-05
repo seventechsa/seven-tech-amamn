@@ -1,3 +1,4 @@
+import http.client
 import ipaddress
 import socket
 import ssl
@@ -5,7 +6,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
-from typing import List
+from typing import List, Tuple
 
 from ..models import Finding
 
@@ -30,7 +31,9 @@ def _check_ip_allowed(ip_str: str, allow_loopback: bool) -> None:
         )
 
 
-def validate_http_url(url: str, allow_localhost: bool = True, resolve_dns: bool = True) -> urllib.parse.ParseResult:
+def validate_http_url_with_ip(
+    url: str, allow_localhost: bool = True, resolve_dns: bool = True
+) -> Tuple[urllib.parse.ParseResult, str | None]:
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in {"http", "https"}:
         raise ValueError("يجب أن يبدأ الرابط بـ http:// أو https://")
@@ -44,27 +47,80 @@ def validate_http_url(url: str, allow_localhost: bool = True, resolve_dns: bool 
     # 1. Direct IP check
     try:
         _check_ip_allowed(host, allow_loopback=allow_loopback)
-        return parsed
+        return parsed, host
     except ValueError as exc:
         if "حماية SSRF" in str(exc):
             raise
 
-    # 2. DNS resolution check (prevents DNS rebinding / private RFC1918 & metadata aliases)
+    # 2. DNS resolution check — validate EVERY resolved IP and return pinned IP to prevent DNS rebinding
+    pinned_ip: str | None = None
     if resolve_dns:
         port = parsed.port or (443 if parsed.scheme == "https" else 80)
         try:
             infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
         except socket.gaierror:
-            return parsed
+            return parsed, None
         for info in infos:
             resolved_ip = info[4][0]
             _check_ip_allowed(resolved_ip, allow_loopback=allow_loopback)
+            if pinned_ip is None:
+                pinned_ip = resolved_ip
 
+    return parsed, pinned_ip
+
+
+def validate_http_url(url: str, allow_localhost: bool = True, resolve_dns: bool = True) -> urllib.parse.ParseResult:
+    parsed, _ = validate_http_url_with_ip(url, allow_localhost=allow_localhost, resolve_dns=resolve_dns)
     return parsed
 
 
 # Backward-compatible alias
 validate_local_url = validate_http_url
+
+
+class _PinnedHTTPHandler(urllib.request.HTTPHandler):
+    """Connects directly to the pre-validated pinned IP (prevents DNS rebinding)."""
+
+    def __init__(self, allow_localhost: bool = True) -> None:
+        super().__init__()
+        self.allow_localhost = allow_localhost
+
+    def http_open(self, req):
+        parsed, pinned_ip = validate_http_url_with_ip(
+            req.full_url, allow_localhost=self.allow_localhost, resolve_dns=True
+        )
+        port = parsed.port or 80
+
+        class _PinnedConn(http.client.HTTPConnection):
+            def connect(self_conn):
+                target = pinned_ip or self_conn.host
+                self_conn.sock = socket.create_connection((target, port), self_conn.timeout)
+
+        return self.do_open(_PinnedConn, req)
+
+
+class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
+    """Connects to the pre-validated pinned IP while keeping TLS SNI = original hostname."""
+
+    def __init__(self, allow_localhost: bool = True) -> None:
+        super().__init__(context=ssl.create_default_context())
+        self.allow_localhost = allow_localhost
+
+    def https_open(self, req):
+        parsed, pinned_ip = validate_http_url_with_ip(
+            req.full_url, allow_localhost=self.allow_localhost, resolve_dns=True
+        )
+        orig_host = parsed.hostname or ""
+        port = parsed.port or 443
+        ssl_ctx = self._context
+
+        class _PinnedSSLConn(http.client.HTTPSConnection):
+            def connect(self_conn):
+                target = pinned_ip or self_conn.host
+                raw_sock = socket.create_connection((target, port), self_conn.timeout)
+                self_conn.sock = ssl_ctx.wrap_socket(raw_sock, server_hostname=orig_host)
+
+        return self.do_open(_PinnedSSLConn, req)
 
 
 class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -80,18 +136,26 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
                 newurl, code, f"تم تجاوز الحد الأقصى لإعادة التوجيه ({MAX_REDIRECTS}).", headers, fp
             )
         # Re-validate EVERY redirect target (scheme + DNS + IP) against SSRF
-        validate_http_url(newurl, allow_localhost=self.allow_localhost, resolve_dns=True)
+        validate_http_url_with_ip(newurl, allow_localhost=self.allow_localhost, resolve_dns=True)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+def _build_safe_opener(allow_localhost: bool = True) -> urllib.request.OpenerDirector:
+    return urllib.request.build_opener(
+        _PinnedHTTPHandler(allow_localhost=allow_localhost),
+        _PinnedHTTPSHandler(allow_localhost=allow_localhost),
+        _SafeRedirectHandler(allow_localhost=allow_localhost),
+    )
+
+
 def audit_http_headers(url: str, timeout: int = 8, allow_localhost: bool = True) -> List[Finding]:
-    parsed = validate_http_url(url, allow_localhost=allow_localhost, resolve_dns=True)
+    parsed, pinned_ip = validate_http_url_with_ip(url, allow_localhost=allow_localhost, resolve_dns=True)
     findings: List[Finding] = []
 
-    opener = urllib.request.build_opener(_SafeRedirectHandler(allow_localhost=allow_localhost))
+    opener = _build_safe_opener(allow_localhost=allow_localhost)
     req = urllib.request.Request(
         url,
-        headers={"User-Agent": "SevenTechAmamn/2.6 (Passive Security Header Check)"},
+        headers={"User-Agent": "SevenTechAmamn/2.7 (Passive Security Header Check)"},
         method="GET",
     )
 
@@ -242,12 +306,13 @@ def audit_http_headers(url: str, timeout: int = 8, allow_localhost: bool = True)
             )
         )
 
-    # Passive TLS/SSL certificate expiry check for HTTPS URLs
+    # Passive TLS/SSL certificate expiry check using the pre-validated pinned IP
     if parsed.scheme == "https" and parsed.hostname:
         port = parsed.port or 443
         try:
             ctx = ssl.create_default_context()
-            with socket.create_connection((parsed.hostname, port), timeout=timeout) as sock:
+            connect_host = pinned_ip or parsed.hostname
+            with socket.create_connection((connect_host, port), timeout=timeout) as sock:
                 with ctx.wrap_socket(sock, server_hostname=parsed.hostname) as ssock:
                     cert = ssock.getpeercert() or {}
                     not_after = cert.get("notAfter")
@@ -296,15 +361,16 @@ def audit_http_headers(url: str, timeout: int = 8, allow_localhost: bool = True)
         except OSError:
             pass
 
-    # Passive /.well-known/security.txt check (RFC 9116)
+    # Passive /.well-known/security.txt check (RFC 9116) — strictly via SSRF-safe opener!
     sec_txt_url = f"{parsed.scheme}://{parsed.netloc}/.well-known/security.txt"
     try:
+        sec_opener = _build_safe_opener(allow_localhost=allow_localhost)
         sec_req = urllib.request.Request(
             sec_txt_url,
-            headers={"User-Agent": "SevenTechAmamn/2.3 (Passive Security Check)"},
+            headers={"User-Agent": "SevenTechAmamn/2.7 (Passive Security Check)"},
             method="GET",
         )
-        with urllib.request.urlopen(sec_req, timeout=3) as sec_resp:
+        with sec_opener.open(sec_req, timeout=3) as sec_resp:
             if sec_resp.status != 200:
                 raise urllib.error.HTTPError(sec_txt_url, sec_resp.status, "Not OK", sec_resp.headers, None)
     except Exception:
