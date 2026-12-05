@@ -1,0 +1,40 @@
+{
+  "name": "seven-tech-amamn-vscode",
+  "displayName": "Seven Tech Amamn — Security Auditor",
+  "description": "Real-time pre-release defensive security diagnostics inside VS Code powered by seven-tech-amamn.",
+  "version": "2.0.0",
+  "publisher": "seven-tech",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": ["Linters", "Other"],
+  "activationEvents": ["onCommand:amamn.scanWorkspace"],
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "amamn.scanWorkspace",
+        "title": "Seven Tech Amamn: Scan Workspace"
+      },
+      {
+        "command": "amamn.clearDiagnostics",
+        "title": "Seven Tech Amamn: Clear Security Diagnostics"
+      }
+    ],
+    "configuration": {
+      "title": "Seven Tech Amamn",
+      "properties": {
+        "amamn.cliCommand": {
+          "type": "string",
+          "default": "seven-tech-amamn",
+          "description": "Command or path to invoke seven-tech-amamn CLI."
+        },
+        "amamn.offline": {
+          "type": "boolean",
+          "default": false,
+          "description": "Skip OSV.dev network lookup during workspace scans."
+        }
+      }
+    }
+  }
+}

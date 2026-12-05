@@ -1,0 +1,28 @@
+name: Publish Seven Tech Amamn to PyPI
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    environment: pypi
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run Tests Before Release
+        run: PYTHONPATH=src python3 -m unittest discover -s tests -v
+      - name: Build Wheel and Sdist
+        run: |
+          python3 -m pip install --upgrade build
+          python3 -m build
+      - name: Publish to PyPI (Trusted Publisher)
+        uses: pypa/gh-action-pypi-publish@release/v1

@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "seven-tech-amamn"
+version = "2.2.0"
+description = "Pre-release defensive security auditor for developers (HTTP, SAST/AST, PHP Taint, Laravel, AuthZ, Frontend, SCA, Git, Infra)"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [
+  { name = "Seven Tech" }
+]
+keywords = ["security", "sast", "sca", "laravel", "devsecops", "sarif", "defensive-security"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "Topic :: Security",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+]
+
+[project.scripts]
+seven-tech-amamn = "seven_tech_amamn.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+seven_tech_amamn = ["web_ui/*.html"]

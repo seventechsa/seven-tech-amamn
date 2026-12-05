@@ -1,0 +1,254 @@
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from . import __version__
+from .access_matrix import extract_access_matrix, generate_laravel_security_tests
+from .asvs_checklist import evaluate_asvs_checklist
+from .autofix import apply_proposals, generate_autofix_proposals
+from .baseline import filter_against_baseline, save_baseline
+from .benchmark import run_benchmark
+from .engine import run_all_scanners
+from .history_store import HistoryStore
+from .notifications import send_webhook_notification
+from .onboarding import init_project, run_doctor
+from .pr_comment import export_pr_comment
+from .reporting import (
+    build_summary,
+    exceeds_fail_threshold,
+    export_html,
+    export_sarif,
+    format_console_summary,
+)
+from .web_ui import run_web_ui
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="seven-tech-amamn",
+        description="Seven Tech Amamn — أداة التدقيق الأمني الدفاعي قبل النشر للمطورين",
+    )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    # scan subcommand
+    scan_p = subparsers.add_parser("scan", help="تشغيل الفحص الأمني الدفاعي على مشروع محلي أو رابط localhost")
+    scan_p.add_argument("--path", help="مسار مجلد المشروع المحلي")
+    scan_p.add_argument("--url", help="رابط محلي فقط (localhost / 127.0.0.1 / ::1)")
+    scan_p.add_argument("--company", default="Seven Tech Amamn", help="اسم الشركة لتقارير White-Label HTML")
+    scan_p.add_argument("--project-name", help="اسم المشروع للعرض في التقرير")
+    scan_p.add_argument("--logo-url", help="رابط شعار الشركة لتقارير White-Label")
+    scan_p.add_argument("--lang", choices=["ar", "en"], default="ar", help="لغة تقرير HTML (ar أو en)")
+    scan_p.add_argument(
+        "--profile",
+        choices=["standard", "production"],
+        default="standard",
+        help="ملف التدقيق: standard (تطوير) أو production (جاهزية بيئة الإنتاج الصارمة)",
+    )
+    scan_p.add_argument("--format", choices=["text", "json"], default="text", help="صيغة المخرجات في الطرفية")
+    scan_p.add_argument("--offline", action="store_true", help="تخطي الاستعلام عن OSV.dev")
+    scan_p.add_argument("--skip-git", action="store_true", help="تخطي فحص سجل Git التاريخي")
+    scan_p.add_argument("--baseline", help="مسار ملف خط الأساس لعرض المشكلات الجديدة فقط")
+    scan_p.add_argument("--save-baseline", help="حفظ النتائج الحالية كملف خط أساس")
+    scan_p.add_argument("--record-history", action="store_true", help="حفظ ملخص النتيجة (بدون الكود) في سجل SQLite المحلي")
+    scan_p.add_argument("--db-path", help="مسار مخصص لقاعدة بيانات سجل الفحوصات SQLite")
+    scan_p.add_argument(
+        "--fail-on",
+        choices=["Critical", "High", "Medium", "Low"],
+        help="بوابة CI/CD: إرجاع exit code 2 عند وجود ملاحظة تساوي أو تفوق هذه الخطورة",
+    )
+    scan_p.add_argument("--json-out", help="مسار حفظ تقرير JSON")
+    scan_p.add_argument("--html-out", help="مسار حفظ تقرير HTML")
+    scan_p.add_argument("--sarif-out", help="مسار حفظ تقرير SARIF 2.1.0")
+    scan_p.add_argument("--pr-comment-out", help="مسار حفظ تعليق Markdown جاهز لـ GitHub Pull Request")
+    scan_p.add_argument("--include-asvs", action="store_true", help="تضمين قائمة OWASP ASVS (مع التوقيعات المحفوظة) داخل تقرير HTML")
+    scan_p.add_argument("--webhook-url", help="رابط Slack/Discord/Webhook لإرسال ملخص النتيجة (بدون الكود)")
+
+    # fix subcommand
+    fix_p = subparsers.add_parser("fix", help="معاينة أو تطبيق إصلاحات دفاعية آمنة تلقائياً (.htaccess / .gitignore / @csrf)")
+    fix_p.add_argument("--path", required=True, help="مسار مجلد المشروع المحلي")
+    fix_p.add_argument("--apply", action="store_true", help="تطبيق التعديلات المقترحة فعلياً (افتراضياً معاينة Diff فقط)")
+
+    # matrix subcommand
+    mat_p = subparsers.add_parser("matrix", help="استخراج مصفوفة الصلاحيات والمسارات (Access Control Matrix) لمشروع Laravel")
+    mat_p.add_argument("--path", required=True, help="مسار مجلد المشروع المحلي")
+
+    # gen-tests subcommand
+    gt_p = subparsers.add_parser("gen-tests", help="توليد اختبارات أمان PHPUnit تلقائياً للمسارات المحمية وقالب IDOR")
+    gt_p.add_argument("--path", required=True, help="مسار مجلد المشروع المحلي")
+    gt_p.add_argument("--out", help="مسار حفظ ملف الاختبار المولّد (اختياري؛ افتراضياً يطبع في الطرفية)")
+
+    # asvs subcommand
+    asvs_p = subparsers.add_parser("asvs", help="توليد قائمة تحقق OWASP ASVS الموجهة للمشروع")
+    asvs_p.add_argument("--path", required=True, help="مسار مجلد المشروع المحلي")
+    asvs_p.add_argument("--profile", choices=["standard", "production"], default="production")
+    asvs_p.add_argument("--offline", action="store_true")
+
+    # history subcommand
+    hist_p = subparsers.add_parser("history", help="عرض سجل الفحوصات السابقة وتطور درجة الأمان (Metadata Only)")
+    hist_p.add_argument("--limit", type=int, default=15, help="عدد الفحوصات المعروضة")
+    hist_p.add_argument("--db-path", help="مسار مخصص لقاعدة بيانات سجل الفحوصات SQLite")
+
+    # portfolio subcommand
+    port_p = subparsers.add_parser("portfolio", help="عرض ملخص محفظة المشاريع متعددة المستودعات وتطور درجاتها")
+    port_p.add_argument("--db-path", help="مسار مخصص لقاعدة بيانات سجل الفحوصات SQLite")
+
+    # ui subcommand
+    ui_p = subparsers.add_parser("ui", help="تشغيل لوحة التحكم المحلية (عربي RTL على 127.0.0.1 فقط)")
+    ui_p.add_argument("--port", type=int, default=8787, help="المنفذ المحلي (الافتراضي: 8787)")
+    ui_p.add_argument("--db-path", help="مسار مخصص لقاعدة بيانات سجل الفحوصات SQLite")
+    ui_p.add_argument("--api-key", help="مفتاح API اختياري لحماية نقاط النهاية بـ X-API-Key")
+
+    # benchmark subcommand
+    subparsers.add_parser("benchmark", help="تشغيل القياس الأكاديمي لحساب Precision / Recall / F1-Score")
+
+    # init subcommand
+    init_p = subparsers.add_parser("init", help="تهيئة مشروع محلي بملف .amamn.yml وقالب CI/CD اختيارياً")
+    init_p.add_argument("--path", default=".", help="مسار مجلد المشروع")
+    init_p.add_argument("--with-ci", action="store_true", help="نسخ قالب GitHub PR Gate إلى .github/workflows/")
+
+    # doctor subcommand
+    doc_p = subparsers.add_parser("doctor", help="فحص جاهزية البيئة والاتصال بـ OSV وقاعدة SQLite ودقة Benchmark")
+    doc_p.add_argument("--offline", action="store_true", help="تخطي فحص الاتصال بـ OSV.dev")
+
+    return parser
+
+
+def main(argv=None) -> None:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    if args.command == "benchmark":
+        print(json.dumps(run_benchmark(), ensure_ascii=False, indent=2))
+        sys.exit(0)
+
+    if args.command == "init":
+        print(json.dumps(init_project(args.path, with_ci=args.with_ci), ensure_ascii=False, indent=2))
+        sys.exit(0)
+
+    if args.command == "doctor":
+        res = run_doctor(check_network=not args.offline)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        sys.exit(0 if res["overall_healthy"] else 1)
+
+    if args.command == "ui":
+        run_web_ui(port=args.port, db_path=args.db_path, api_key=args.api_key)
+        sys.exit(0)
+
+    if args.command == "portfolio":
+        store = HistoryStore(db_path=args.db_path)
+        print(json.dumps(store.get_portfolio(), ensure_ascii=False, indent=2))
+        sys.exit(0)
+
+    if args.command == "history":
+        store = HistoryStore(db_path=args.db_path)
+        print(json.dumps(store.list_recent(limit=args.limit), ensure_ascii=False, indent=2))
+        sys.exit(0)
+
+    if args.command == "matrix":
+        print(json.dumps(extract_access_matrix(args.path), ensure_ascii=False, indent=2))
+        sys.exit(0)
+
+    if args.command == "gen-tests":
+        code = generate_laravel_security_tests(args.path)
+        if args.out:
+            out_p = Path(args.out)
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            out_p.write_text(code, encoding="utf-8")
+            print(f"تم توليد ملف اختبارات الأمان في: {out_p}")
+        else:
+            print(code)
+        sys.exit(0)
+
+    if args.command == "asvs":
+        findings = run_all_scanners(project_path=args.path, offline=args.offline, profile=args.profile)
+        print(json.dumps(evaluate_asvs_checklist(findings), ensure_ascii=False, indent=2))
+        sys.exit(0)
+
+    if args.command == "fix":
+        findings = run_all_scanners(project_path=args.path, offline=True, skip_git=True)
+        proposals = generate_autofix_proposals(args.path, findings)
+        if not proposals:
+            print("لا توجد إصلاحات تلقائية مقترحة حالياً.")
+            sys.exit(0)
+        for p in proposals:
+            print(f"\n=== [{p.rule}] {p.description} ===")
+            print(p.diff)
+        if args.apply:
+            count = apply_proposals(proposals)
+            print(f"\nتم تطبيق {count} إصلاحات آمنة بنجاح.")
+        else:
+            print("\n(وضع المعاينة فقط — أضف --apply لتطبيق هذه التعديلات فعلياً).")
+        sys.exit(0)
+
+    if args.command == "scan":
+        if not args.path and not args.url:
+            print("يجب تحديد --path أو --url أو كليهما.", file=sys.stderr)
+            sys.exit(1)
+
+        try:
+            findings = run_all_scanners(
+                target_url=args.url,
+                project_path=args.path,
+                offline=args.offline,
+                skip_git=args.skip_git,
+                profile=args.profile,
+            )
+        except Exception as exc:
+            print(f"خطأ: {exc}", file=sys.stderr)
+            sys.exit(1)
+
+        if args.save_baseline:
+            save_baseline(findings, args.save_baseline)
+
+        suppressed = 0
+        if args.baseline:
+            findings, suppressed = filter_against_baseline(findings, args.baseline)
+
+        summary = build_summary(args.url, args.path, findings, suppressed)
+
+        if args.record_history:
+            HistoryStore(db_path=args.db_path).record_scan(summary)
+
+        if args.json_out:
+            Path(args.json_out).write_text(
+                json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+        if args.html_out:
+            asvs_data = None
+            if args.include_asvs:
+                asvs_data = evaluate_asvs_checklist(findings)
+                label = Path(args.path).name if args.path else (args.url or "local-project")
+                signoffs = HistoryStore(db_path=args.db_path).get_asvs_signoffs(label)
+                for it in asvs_data["items"]:
+                    if it["id"] in signoffs:
+                        it["signed_by"] = signoffs[it["id"]]["signed_by"]
+            export_html(
+                summary,
+                args.html_out,
+                company_name=args.company,
+                lang=args.lang,
+                logo_url=args.logo_url,
+                project_name=args.project_name,
+                asvs=asvs_data,
+            )
+        if args.sarif_out:
+            export_sarif(findings, args.sarif_out)
+        if args.pr_comment_out:
+            export_pr_comment(summary, args.pr_comment_out)
+        if args.webhook_url:
+            send_webhook_notification(args.webhook_url, summary, project_name=args.project_name)
+
+        if args.format == "json":
+            print(json.dumps(summary, ensure_ascii=False, indent=2))
+        else:
+            print(format_console_summary(summary))
+
+        if exceeds_fail_threshold(findings, args.fail_on):
+            sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,265 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from seven_tech_amamn.access_matrix import extract_access_matrix, generate_laravel_security_tests
+from seven_tech_amamn.asvs_checklist import evaluate_asvs_checklist
+from seven_tech_amamn.autofix import apply_proposals, generate_autofix_proposals
+from seven_tech_amamn.baseline import filter_against_baseline, save_baseline
+from seven_tech_amamn.benchmark import run_benchmark
+from seven_tech_amamn.engine import run_all_scanners
+from seven_tech_amamn.history_store import HistoryStore
+from seven_tech_amamn.notifications import build_webhook_payload
+from seven_tech_amamn.onboarding import init_project, run_doctor
+from seven_tech_amamn.pr_comment import render_pr_comment
+from seven_tech_amamn.reporting import build_summary, export_html, export_sarif
+from seven_tech_amamn.scanners.http_auditor import validate_local_url
+from seven_tech_amamn.scanners.sast_scanner import scan_source_content
+
+
+class SevenTechAmamnTestSuite(unittest.TestCase):
+    def test_benchmark_perfect_score(self) -> None:
+        result = run_benchmark()
+        self.assertEqual(result["total_cases"], 23)
+        self.assertEqual(result["FP"], 0)
+        self.assertEqual(result["FN"], 0)
+        self.assertEqual(result["precision"], 1.0)
+        self.assertEqual(result["recall"], 1.0)
+        self.assertEqual(result["f1_score"], 1.0)
+
+    def test_structural_lexer_ignores_php_and_js_comments_and_strings(self) -> None:
+        php_code = '<?php\n/*\n eval($x);\n shell_exec($cmd);\n*/\n$doc = "never call eval($x) or system($y)";\n'
+        js_code = '/* eval(foo); */\nconst msg = "do not use eval(bar) or innerHTML = x";\n'
+        self.assertEqual(scan_source_content(php_code, "doc.php"), [])
+        self.assertEqual(scan_source_content(js_code, "doc.js"), [])
+
+    def test_localhost_restriction_rejects_external(self) -> None:
+        with self.assertRaises(ValueError):
+            validate_local_url("https://example.com")
+        parsed = validate_local_url("http://127.0.0.1:8000/app")
+        self.assertEqual(parsed.hostname, "127.0.0.1")
+
+    def test_custom_rules_yaml_autofix_history_and_pr_comment(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / "app" / "Models").mkdir(parents=True)
+            (root / "app" / "Http" / "Controllers").mkdir(parents=True)
+            (root / "resources" / "views").mkdir(parents=True)
+            (root / "public").mkdir(parents=True)
+            (root / "artisan").write_text("#!/usr/bin/env php\n", encoding="utf-8")
+
+            # Custom YAML rule
+            (root / ".amamn.yml").write_text(
+                "rules:\n"
+                "  - id: forbid-dd-debug\n"
+                "    severity: Medium\n"
+                "    cwe: CWE-489\n"
+                "    extensions: [.php]\n"
+                "    pattern: \\bdd\\s*\\(\n"
+                "    message: استخدام dd() للتصحيح في الكود.\n"
+                "    recommendation: احذف dd() قبل النشر.\n",
+                encoding="utf-8",
+            )
+            (root / "app" / "Models" / "Item.php").write_text(
+                "<?php class Item { protected $guarded = []; }\n", encoding="utf-8"
+            )
+            (root / "app" / "Http" / "Controllers" / "ItemController.php").write_text(
+                "<?php class ItemController {\n"
+                "  public function destroy($item) { dd($item); $item->delete(); }\n"
+                "  public function upload($r) { $r->file('f')->storeAs('u', $r->file('f')->getClientOriginalName()); }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (root / "resources" / "views" / "form.blade.php").write_text(
+                '<script src="https://cdn.example.com/lib.js"></script>\n'
+                '<form method="POST" action="/save"><input name="x"></form>\n',
+                encoding="utf-8",
+            )
+            (root / ".env").write_text("APP_DEBUG=true\nDB_PASSWORD=password\n", encoding="utf-8")
+            (root / "public" / ".htaccess").write_text("RewriteEngine On\n", encoding="utf-8")
+
+            findings = run_all_scanners(project_path=str(root), offline=True, skip_git=True)
+            checks = {f.check for f in findings}
+
+            self.assertIn("forbid-dd-debug", checks)
+            self.assertIn("laravel-mass-assignment-guarded-empty", checks)
+            self.assertIn("laravel-missing-explicit-authz", checks)
+            self.assertIn("laravel-unsafe-upload-filename", checks)
+            self.assertIn("external-script-missing-sri", checks)
+            self.assertIn("blade-post-form-missing-csrf", checks)
+            self.assertIn("htaccess-directory-listing", checks)
+
+            # Auto-Fix preview & apply
+            proposals = generate_autofix_proposals(str(root), findings)
+            self.assertGreaterEqual(len(proposals), 3)
+            applied = apply_proposals(proposals)
+            self.assertEqual(applied, len(proposals))
+            self.assertIn("@csrf", (root / "resources" / "views" / "form.blade.php").read_text(encoding="utf-8"))
+            self.assertIn("Options -Indexes", (root / "public" / ".htaccess").read_text(encoding="utf-8"))
+            self.assertIn(".env", (root / ".gitignore").read_text(encoding="utf-8"))
+
+            # Baseline filtering
+            baseline_file = root / "baseline.json"
+            save_baseline(findings, str(baseline_file))
+            new_findings, suppressed = filter_against_baseline(findings, str(baseline_file))
+            self.assertEqual(len(new_findings), 0)
+            self.assertEqual(suppressed, len(findings))
+
+            # SQLite Metadata HistoryStore
+            summary = build_summary(None, str(root), findings)
+            db_file = root / "history.db"
+            store = HistoryStore(db_path=str(db_file))
+            row_id = store.record_scan(summary)
+            self.assertGreater(row_id, 0)
+            recent = store.list_recent(limit=5)
+            self.assertEqual(len(recent), 1)
+            self.assertEqual(recent[0]["findings_count"], len(findings))
+
+            # Bilingual White-Label HTML + SARIF + PR Comment
+            html_en = root / "report_en.html"
+            sarif_out = root / "report.sarif"
+            export_html(summary, str(html_en), company_name="Seven Tech", lang="en", project_name="Academy")
+            export_sarif(findings, str(sarif_out))
+            en_text = html_en.read_text(encoding="utf-8")
+            self.assertIn('dir="ltr"', en_text)
+            self.assertIn("Seven Tech", en_text)
+            self.assertIn("Academy", en_text)
+
+            pr_md = render_pr_comment(summary)
+            self.assertIn("<!-- seven-tech-amamn-pr-report -->", pr_md)
+            self.assertIn("Seven Tech Amamn", pr_md)
+
+            sarif_data = json.loads(sarif_out.read_text(encoding="utf-8"))
+            self.assertEqual(sarif_data["version"], "2.1.0")
+
+    def test_production_profile_matrix_gentests_and_asvs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / "routes").mkdir(parents=True)
+            (root / ".env.production").write_text(
+                "APP_ENV=local\nAPP_DEBUG=true\nAPP_URL=http://demo.test\nDB_USERNAME=root\n",
+                encoding="utf-8",
+            )
+            (root / "php.ini").write_text("display_errors = On\nexpose_php = On\n", encoding="utf-8")
+            (root / "nginx.conf").write_text("ssl_protocols TLSv1 TLSv1.2;\n", encoding="utf-8")
+            (root / "routes" / "api.php").write_text(
+                "<?php\nRoute::middleware(['auth:sanctum'])->group(function () {\n"
+                "    Route::post('/orders', [OrderController::class, 'store']);\n"
+                "});\n",
+                encoding="utf-8",
+            )
+
+            findings = run_all_scanners(project_path=str(root), offline=True, skip_git=True, profile="production")
+            checks = {f.check for f in findings}
+            self.assertIn("prod-app-debug-true", checks)
+            self.assertIn("prod-app-env-not-production", checks)
+            self.assertIn("prod-app-url-not-https", checks)
+            self.assertIn("prod-db-privileged-user", checks)
+            self.assertIn("prod-session-secure-cookie-disabled", checks)
+            self.assertIn("prod-php-display-errors-on", checks)
+            self.assertIn("prod-nginx-legacy-tls", checks)
+
+            matrix = extract_access_matrix(str(root))
+            self.assertEqual(len(matrix), 1)
+            self.assertEqual(matrix[0]["uri"], "/api/orders")
+            self.assertTrue(matrix[0]["mutating"])
+
+            test_code = generate_laravel_security_tests(str(root))
+            self.assertIn("class AmamnSecurityAuthorizationTest", test_code)
+            self.assertIn("postJson('/api/orders'", test_code)
+            self.assertIn("test_idor_cross_user_access_template", test_code)
+
+            asvs = evaluate_asvs_checklist(findings)
+            self.assertGreater(asvs["auto_fail"], 0)
+            self.assertGreater(asvs["manual_review"], 0)
+            self.assertEqual(len(asvs["items"]), 10)
+
+    def test_v2_cross_file_taint_multi_frameworks_portfolio_signoff_and_webhook(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            # 1. Cross-file PHP Taint (Controller -> Service)
+            (root / "UserService.php").write_text(
+                "<?php class UserService {\n"
+                "  public function findUnsafe($term) {\n"
+                "    return DB::raw('SELECT * FROM users WHERE name=' . $term);\n"
+                "  }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (root / "UserController.php").write_text(
+                "<?php class UserController {\n"
+                "  public function search($request, $svc) {\n"
+                "    $q = $request->input('q');\n"
+                "    return $svc->findUnsafe($q);\n"
+                "  }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            # 2. Multi-frameworks: Next.js + Express + Django + WordPress
+            (root / "package.json").write_text('{"dependencies":{"next":"14.0.0","express":"4.19.0"}}', encoding="utf-8")
+            (root / "next.config.mjs").write_text("export default { images: { dangerouslyAllowSVG: true } };\n", encoding="utf-8")
+            (root / ".env.local").write_text("NEXT_PUBLIC_STRIPE_SECRET_KEY=sk_live_demo123456\n", encoding="utf-8")
+            (root / "server.js").write_text("const app = express();\napp.get('/q', (req, res) => res.send(req.query.name));\n", encoding="utf-8")
+            (root / "settings.py").write_text("DEBUG = True\nALLOWED_HOSTS = ['*']\nCSRF_COOKIE_SECURE = False\n", encoding="utf-8")
+            (root / "views.py").write_text("from django.utils.safestring import mark_safe\nx = mark_safe(user_html)\n", encoding="utf-8")
+            (root / "wp-config.php").write_text("<?php define('WP_DEBUG', true);\n", encoding="utf-8")
+            (root / "plugin.php").write_text("<?php $wpdb->get_results('SELECT * FROM t WHERE id=' . $id);\n", encoding="utf-8")
+
+            findings = run_all_scanners(project_path=str(root), offline=True, skip_git=True)
+            checks = {f.check for f in findings}
+            self.assertIn("cross-file-taint-flow", checks)
+            self.assertIn("nextjs-public-secret-env", checks)
+            self.assertIn("nextjs-dangerously-allow-svg", checks)
+            self.assertIn("express-missing-helmet", checks)
+            self.assertIn("express-reflected-xss", checks)
+            self.assertIn("django-debug-true", checks)
+            self.assertIn("django-allowed-hosts-wildcard", checks)
+            self.assertIn("django-insecure-cookie-setting", checks)
+            self.assertIn("django-mark-safe-xss", checks)
+            self.assertIn("wordpress-wp-debug-true", checks)
+            self.assertIn("wordpress-file-edit-allowed", checks)
+            self.assertIn("wordpress-wpdb-unprepared-sql", checks)
+
+            # 3. Portfolio + ASVS Sign-off + HTML inclusion + Webhook payload
+            summary = build_summary(None, str(root), findings)
+            store = HistoryStore(db_path=str(root / "team.db"))
+            store.record_scan(summary)
+            portfolio = store.get_portfolio()
+            self.assertEqual(len(portfolio), 1)
+            self.assertEqual(portfolio[0]["total_scans"], 1)
+
+            store.save_asvs_signoff(root.name, "V4.2", "Eng. Diaa", "Verified manually")
+            signoffs = store.get_asvs_signoffs(root.name)
+            self.assertEqual(signoffs["V4.2"]["signed_by"], "Eng. Diaa")
+
+            asvs = evaluate_asvs_checklist(findings)
+            for it in asvs["items"]:
+                if it["id"] in signoffs:
+                    it["signed_by"] = signoffs[it["id"]]["signed_by"]
+            html_out = root / "signed_report.html"
+            export_html(summary, str(html_out), asvs=asvs)
+            self.assertIn("SIGNED (Eng. Diaa)", html_out.read_text(encoding="utf-8"))
+
+            payload = build_webhook_payload(summary, project_name="DemoApp")
+            self.assertIn("DemoApp", payload["text"])
+            self.assertEqual(payload["amamn_summary"]["findings_count"], len(findings))
+
+    def test_init_and_doctor_commands(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / "artisan").write_text("#!/usr/bin/env php\n", encoding="utf-8")
+            res = init_project(str(root), with_ci=True)
+            self.assertIn("Laravel", res["detected_stacks"])
+            self.assertIn(".amamn.yml", res["created_files"])
+            self.assertIn(".github/workflows/amamn-pr-gate.yml", res["created_files"])
+            self.assertTrue((root / ".amamn.yml").exists())
+            self.assertTrue((root / ".github" / "workflows" / "amamn-pr-gate.yml").exists())
+
+        doc = run_doctor(check_network=False)
+        self.assertTrue(doc["overall_healthy"])
+        self.assertEqual(doc["benchmark_f1"], 1.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

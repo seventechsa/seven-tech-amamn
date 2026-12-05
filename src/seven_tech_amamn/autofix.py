@@ -1,0 +1,181 @@
+import difflib
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import List
+
+from .models import Finding
+
+POST_FORM_RE = re.compile(r"(<form\b[^>]*\bmethod\s*=\s*['\"]post['\"][^>]*>)", re.IGNORECASE)
+
+
+@dataclass
+class PatchProposal:
+    file_path: str
+    rule: str
+    description: str
+    diff: str
+    new_content: str
+
+
+def generate_autofix_proposals(project_path: str, findings: List[Finding]) -> List[PatchProposal]:
+    """Generates safe, deterministic defensive patches (never touches business logic)."""
+    root = Path(project_path).resolve()
+    proposals: List[PatchProposal] = []
+    handled_files = set()
+
+    # 1. .gitignore missing .env
+    for f in findings:
+        if f.check in {"missing-gitignore", "env-not-gitignored"}:
+            gi = root / ".gitignore"
+            if str(gi) in handled_files:
+                continue
+            handled_files.add(str(gi))
+            old = gi.read_text(encoding="utf-8", errors="ignore") if gi.exists() else ""
+            addition = "\n# Added by Seven Tech Amamn\n.env\n.env.*\n"
+            new = (old.rstrip("\n") + addition) if old else ".env\n.env.*\n"
+            diff = "".join(
+                difflib.unified_diff(
+                    old.splitlines(keepends=True),
+                    new.splitlines(keepends=True),
+                    fromfile="a/.gitignore",
+                    tofile="b/.gitignore",
+                )
+            )
+            proposals.append(
+                PatchProposal(
+                    file_path=str(gi),
+                    rule=f.check,
+                    description="إضافة .env إلى .gitignore لمنع تسرب الأسرار.",
+                    diff=diff,
+                    new_content=new,
+                )
+            )
+
+    # 2. .htaccess hardening (Options -Indexes & hidden files block)
+    htaccess_targets = {
+        f.location
+        for f in findings
+        if f.check in {"htaccess-directory-listing", "htaccess-hidden-files-not-blocked"}
+        and f.location
+    }
+    for rel in sorted(htaccess_targets):
+        ht = root / rel
+        if not ht.exists() or str(ht) in handled_files:
+            continue
+        handled_files.add(str(ht))
+        old = ht.read_text(encoding="utf-8", errors="ignore")
+        blocks = []
+        if not re.search(r"(?i)Options\s+[^\n]*-Indexes", old):
+            blocks.append("Options -Indexes")
+        if not re.search(r"(?i)FilesMatch.*\.(env|git|ht)", old):
+            blocks.append(
+                '<FilesMatch "^\\.">'
+                "\n    Require all denied"
+                "\n</FilesMatch>"
+            )
+        if rel == "public/.htaccess" and "X-Content-Type-Options" not in old:
+            blocks.append(
+                "<IfModule mod_headers.c>\n"
+                '    Header always set X-Content-Type-Options "nosniff"\n'
+                '    Header always set X-Frame-Options "SAMEORIGIN"\n'
+                '    Header always set Referrer-Policy "strict-origin-when-cross-origin"\n'
+                "</IfModule>"
+            )
+        if not blocks:
+            continue
+        header = "# Security hardening added by Seven Tech Amamn\n" + "\n\n".join(blocks) + "\n\n"
+        new = header + old
+        diff = "".join(
+            difflib.unified_diff(
+                old.splitlines(keepends=True),
+                new.splitlines(keepends=True),
+                fromfile=f"a/{rel}",
+                tofile=f"b/{rel}",
+            )
+        )
+        proposals.append(
+            PatchProposal(
+                file_path=str(ht),
+                rule="htaccess-hardening",
+                description=f"إضافة حماية منع تصفح المجلدات وحجب الملفات المخفية في {rel}.",
+                diff=diff,
+                new_content=new,
+            )
+        )
+
+    # 3. Blade POST <form> missing @csrf
+    csrf_files = {
+        f.location
+        for f in findings
+        if f.check == "blade-post-form-missing-csrf" and f.location
+    }
+    for rel in sorted(csrf_files):
+        fpath = root / rel
+        if not fpath.exists() or str(fpath) in handled_files:
+            continue
+        handled_files.add(str(fpath))
+        old = fpath.read_text(encoding="utf-8", errors="ignore")
+
+        def _inject_csrf(match: re.Match) -> str:
+            tag = match.group(1)
+            after = old[match.end() : match.end() + 400]
+            if re.search(r"(@csrf|csrf_field\s*\(|_token)", after):
+                return tag
+            return f"{tag}\n    @csrf"
+
+        new = POST_FORM_RE.sub(_inject_csrf, old)
+        if new == old:
+            continue
+        diff = "".join(
+            difflib.unified_diff(
+                old.splitlines(keepends=True),
+                new.splitlines(keepends=True),
+                fromfile=f"a/{rel}",
+                tofile=f"b/{rel}",
+            )
+        )
+        proposals.append(
+            PatchProposal(
+                file_path=str(fpath),
+                rule="blade-post-form-missing-csrf",
+                description=f"إضافة @csrf داخل نموذج POST في {rel}.",
+                diff=diff,
+                new_content=new,
+            )
+        )
+
+    # 4. .env.production APP_DEBUG=true -> false (never touches local dev .env)
+    prod_env = root / ".env.production"
+    if prod_env.exists() and str(prod_env) not in handled_files:
+        old = prod_env.read_text(encoding="utf-8", errors="ignore")
+        new = re.sub(r"(?im)^APP_DEBUG\s*=\s*true\b", "APP_DEBUG=false", old)
+        if new != old:
+            handled_files.add(str(prod_env))
+            diff = "".join(
+                difflib.unified_diff(
+                    old.splitlines(keepends=True),
+                    new.splitlines(keepends=True),
+                    fromfile="a/.env.production",
+                    tofile="b/.env.production",
+                )
+            )
+            proposals.append(
+                PatchProposal(
+                    file_path=str(prod_env),
+                    rule="prod-app-debug-true",
+                    description="تعطيل APP_DEBUG في .env.production قبل النشر.",
+                    diff=diff,
+                    new_content=new,
+                )
+            )
+
+    return proposals
+
+
+def apply_proposals(proposals: List[PatchProposal]) -> int:
+    applied = 0
+    for prop in proposals:
+        Path(prop.file_path).write_text(prop.new_content, encoding="utf-8")
+        applied += 1
+    return applied

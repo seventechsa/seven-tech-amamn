@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+.env
+.env.*
+.auditor_osv_cache.json
+*.sarif
+*.html
+!src/seven_tech_amamn/web_ui/index.html
+.DS_Store

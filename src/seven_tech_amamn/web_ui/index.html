@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Seven Tech Amamn — مدقق الأمان الدفاعي قبل النشر</title>
+  <style>
+    :root {
+      --bg: #f4f6f9;
+      --surface: #ffffff;
+      --border: #dfe5ec;
+      --text: #0f172a;
+      --muted: #475569;
+      --primary: #0f766e;
+      --primary-hover: #115e59;
+      --critical: #991b1b;
+      --high: #dc2626;
+      --medium: #d97706;
+      --low: #2563eb;
+      --info: #475569;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "IBM Plex Sans Arabic", "Cairo", system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+    }
+    .topbar {
+      background: #0f172a;
+      color: #f8fafc;
+      padding: 16px 24px;
+      border-bottom: 3px solid var(--primary);
+    }
+    .topbar-inner {
+      max-width: 1240px;
+      margin: 0 auto;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .brand h1 { margin: 0; font-size: 1.25rem; font-weight: 800; }
+    .brand p { margin: 2px 0 0; font-size: 0.85rem; color: #94a3b8; }
+    .pill-local {
+      background: rgba(20, 184, 166, 0.16);
+      color: #5eead4;
+      border: 1px solid rgba(94, 234, 212, 0.35);
+      padding: 4px 12px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 600;
+    }
+    .container { max-width: 1240px; margin: 22px auto; padding: 0 20px 48px; }
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      margin-bottom: 18px;
+    }
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 14px;
+    }
+    label { display: block; font-size: 0.88rem; font-weight: 700; margin-bottom: 6px; }
+    input[type="text"], select {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 0.92rem;
+      background: #fff;
+      color: var(--text);
+    }
+    input[dir="ltr"] { direction: ltr; text-align: left; font-family: ui-monospace, SFMono-Regular, monospace; }
+    .options-row {
+      display: flex;
+      gap: 18px;
+      align-items: center;
+      flex-wrap: wrap;
+      margin-top: 14px;
+      justify-content: space-between;
+    }
+    .checks { display: flex; gap: 16px; flex-wrap: wrap; }
+    .check-label { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; font-size: 0.9rem; cursor: pointer; }
+    .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+    button {
+      border: none;
+      border-radius: 8px;
+      padding: 10px 18px;
+      font-size: 0.92rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background 0.15s ease, opacity 0.15s ease;
+      font-family: inherit;
+    }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    .btn-primary { background: var(--primary); color: #fff; }
+    .btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
+    .btn-secondary { background: #e2e8f0; color: #0f172a; }
+    .btn-secondary:hover:not(:disabled) { background: #cbd5e1; }
+    .alert {
+      padding: 12px 16px;
+      border-radius: 8px;
+      margin-bottom: 16px;
+      font-size: 0.92rem;
+      display: none;
+    }
+    .alert-error { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; }
+    .alert-loading { background: #f0fdfa; border: 1px solid #99f6e4; color: #115e59; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .kpi {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      text-align: center;
+    }
+    .kpi .label { font-size: 0.82rem; color: var(--muted); }
+    .kpi .val { font-size: 1.65rem; font-weight: 800; margin-top: 2px; }
+    .chips { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+    .chip {
+      border: 1px solid var(--border);
+      background: #f8fafc;
+      color: var(--text);
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      cursor: pointer;
+    }
+    .chip.active { background: #0f172a; color: #fff; border-color: #0f172a; }
+    .toolbar {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 14px;
+    }
+    .toolbar-filters { display: flex; gap: 10px; flex-wrap: wrap; flex: 1; min-width: 260px; }
+    .toolbar-filters input { max-width: 320px; }
+    .toolbar-filters select { max-width: 210px; min-width: 195px; white-space: nowrap; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+    th, td { padding: 11px 12px; border-bottom: 1px solid var(--border); text-align: right; vertical-align: top; }
+    th { background: #f1f5f9; font-weight: 700; white-space: nowrap; }
+    code {
+      background: #f1f5f9;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 0.82rem;
+      direction: ltr;
+      unicode-bidi: isolate;
+      display: inline-block;
+    }
+    td:nth-child(1), td:nth-child(2), td:nth-child(3) { white-space: nowrap; }
+    td:nth-child(4) { min-width: 200px; max-width: 300px; }
+    td:nth-child(4) code { white-space: normal; overflow-wrap: anywhere; word-break: normal; }
+    .badge {
+      display: inline-block;
+      padding: 3px 10px;
+      border-radius: 999px;
+      color: #fff;
+      font-size: 0.78rem;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .sev-critical { background: var(--critical); }
+    .sev-high { background: var(--high); }
+    .sev-medium { background: var(--medium); }
+    .sev-low { background: var(--low); }
+    .sev-info { background: var(--info); }
+    .hidden { display: none; }
+    .empty-state { text-align: center; padding: 36px 16px; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <h1>Seven Tech Amamn — مدقق الأمان الدفاعي</h1>
+        <p>فحص الكود المصدري، تدفق البيانات، الصلاحيات، قوالب الواجهة، التبعيات (OSV)، وترويسات localhost</p>
+      </div>
+      <span class="pill-local">البيئة المحلية فقط • 127.0.0.1</span>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="panel" aria-label="إعدادات الفحص">
+      <form id="auditForm">
+        <div class="form-grid">
+          <div>
+            <label for="projectPath">مسار مجلد المشروع المحلي (--path)</label>
+            <input id="projectPath" type="text" dir="ltr" placeholder="/Applications/MAMP/htdocs/my-project" value="/Applications/MAMP/htdocs/7ai-academy-system" />
+          </div>
+          <div>
+            <label for="targetUrl">رابط التطبيق المحلي اختيارياً (--url — localhost فقط)</label>
+            <input id="targetUrl" type="text" dir="ltr" placeholder="http://localhost/my-project/public/" value="http://localhost/7ai-academy-system/public/" />
+          </div>
+        </div>
+        <div class="options-row">
+          <div class="checks">
+            <label class="check-label"><input type="checkbox" id="optProd" /> وضع جاهزية الإنتاج (Production Profile)</label>
+            <label class="check-label"><input type="checkbox" id="optOffline" /> وضع غير متصل (تخطي OSV.dev)</label>
+            <label class="check-label"><input type="checkbox" id="optSkipGit" /> تخطي فحص سجل Git التاريخي</label>
+          </div>
+          <div class="actions">
+            <button type="button" id="btnPortfolio" class="btn-secondary">محفظة المشاريع</button>
+            <button type="button" id="btnAsvs" class="btn-secondary">قائمة OWASP ASVS</button>
+            <button type="button" id="btnHistory" class="btn-secondary">سجل الفحوصات</button>
+            <button type="button" id="btnFixPreview" class="btn-secondary">معاينة Auto-Fix</button>
+            <button type="button" id="btnBenchmark" class="btn-secondary">القياس الأكاديمي (Benchmark)</button>
+            <button type="submit" id="btnScan" class="btn-primary">بدء الفحص الدفاعي</button>
+          </div>
+        </div>
+      </form>
+    </section>
+
+    <div id="errorBox" class="alert alert-error" role="alert"></div>
+    <div id="loadingBox" class="alert alert-loading" role="status">جارٍ تشغيل الفحص الدفاعي وتحليل الملفات والتبعيات...</div>
+
+    <section id="portfolioPanel" class="panel hidden" aria-label="محفظة المشاريع">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <h2 style="margin:0;font-size:1.08rem;">محفظة المشاريع للفرق (Multi-Project Portfolio)</h2>
+        <button type="button" class="btn-secondary" onclick="document.getElementById('portfolioPanel').classList.add('hidden')">إغلاق</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>المشروع</th><th>آخر درجة أمان</th><th>التغيّر</th><th>Critical / High</th><th>عدد الفحوصات</th></tr>
+          </thead>
+          <tbody id="portfolioBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="asvsPanel" class="panel hidden" aria-label="قائمة التحقق OWASP ASVS">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <h2 style="margin:0;font-size:1.08rem;">قائمة التحقق الموجهة قبل النشر (OWASP ASVS v4.0)</h2>
+        <button type="button" class="btn-secondary" onclick="document.getElementById('asvsPanel').classList.add('hidden')">إغلاق</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>البند</th><th>الفئة</th><th>المعيار الأمني</th><th>الحالة / الاعتماد</th></tr>
+          </thead>
+          <tbody id="asvsBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="benchmarkPanel" class="panel hidden" aria-label="نتائج القياس الأكاديمي">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <h2 style="margin:0;font-size:1.08rem;">نتائج القياس الأكاديمي (Benchmark Suite)</h2>
+        <button type="button" class="btn-secondary" onclick="document.getElementById('benchmarkPanel').classList.add('hidden')">إغلاق</button>
+      </div>
+      <div id="benchmarkKpis" class="kpi-grid"></div>
+    </section>
+
+    <section id="historyPanel" class="panel hidden" aria-label="سجل الفحوصات السابقة">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <h2 style="margin:0;font-size:1.08rem;">سجل الفحوصات وتطور الأمان (SQLite Metadata Only)</h2>
+        <button type="button" class="btn-secondary" onclick="document.getElementById('historyPanel').classList.add('hidden')">إغلاق</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>التاريخ</th><th>المشروع</th><th>درجة الأمان</th><th>الإجمالي</th><th>Critical / High</th></tr>
+          </thead>
+          <tbody id="historyBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="fixPanel" class="panel hidden" aria-label="معاينة الإصلاحات التلقائية">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <h2 style="margin:0;font-size:1.08rem;">معاينة الإصلاحات الآمنة المقترحة (Auto-Fix Diff)</h2>
+        <button type="button" class="btn-secondary" onclick="document.getElementById('fixPanel').classList.add('hidden')">إغلاق</button>
+      </div>
+      <div id="fixBody"></div>
+    </section>
+
+    <section id="resultsArea" class="hidden">
+      <div id="kpiGrid" class="kpi-grid"></div>
+
+      <div class="panel">
+        <div class="toolbar">
+          <div class="toolbar-filters">
+            <input id="searchInput" type="text" placeholder="ابحث بالملف أو CWE أو النص..." />
+            <select id="sevFilter">
+              <option value="ALL">جميع مستويات الخطورة</option>
+              <option value="Critical">Critical</option>
+              <option value="High">High</option>
+              <option value="Medium">Medium</option>
+              <option value="Low">Low</option>
+              <option value="Info">Info</option>
+            </select>
+          </div>
+          <div class="actions">
+            <a href="/api/export/html"><button type="button" class="btn-secondary">تصدير HTML</button></a>
+            <a href="/api/export/sarif"><button type="button" class="btn-secondary">تصدير SARIF</button></a>
+            <a href="/api/export/json"><button type="button" class="btn-secondary">تصدير JSON</button></a>
+          </div>
+        </div>
+
+        <div id="moduleChips" class="chips"></div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>الخطورة</th>
+                <th>الوحدة</th>
+                <th>CWE</th>
+                <th>الموقع</th>
+                <th>الملاحظة</th>
+                <th>التوصية الدفاعية</th>
+              </tr>
+            </thead>
+            <tbody id="findingsBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="emptyState" class="panel empty-state">
+      أدخل مسار مشروعك المحلي أو رابط <code>localhost</code> ثم اضغط <strong>بدء الفحص الدفاعي</strong> لعرض التقرير التفاعلي.
+    </section>
+  </main>
+
+  <script>
+    let allFindings = [];
+    let activeModule = "ALL";
+
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    const bidiText = (s) => esc(s).replace(/(\$[A-Za-z0-9_>\-('",.\s)]+\)|[A-Za-z0-9_./:-]+\(\)|[A-Za-z0-9_-]+\.[a-z]{2,4})/g, '<bdi dir="ltr">$1</bdi>');
+
+    function showError(msg) {
+      const box = document.getElementById("errorBox");
+      box.textContent = msg;
+      box.style.display = msg ? "block" : "none";
+    }
+
+    function setLoading(isLoading) {
+      document.getElementById("loadingBox").style.display = isLoading ? "block" : "none";
+      document.getElementById("btnScan").disabled = isLoading;
+      document.getElementById("btnBenchmark").disabled = isLoading;
+    }
+
+    function renderTable() {
+      const q = document.getElementById("searchInput").value.trim().toLowerCase();
+      const sev = document.getElementById("sevFilter").value;
+      const body = document.getElementById("findingsBody");
+
+      const filtered = allFindings.filter((f) => {
+        if (activeModule !== "ALL" && f.module !== activeModule) return false;
+        if (sev !== "ALL" && f.severity !== sev) return false;
+        if (q) {
+          const hay = `${f.check} ${f.cwe} ${f.location || ""} ${f.message} ${f.recommendation}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      if (!filtered.length) {
+        body.innerHTML = '<tr><td colspan="6" style="text-align:center;color:#64748b;">لا توجد ملاحظات مطابقة للفلتر الحالي.</td></tr>';
+        return;
+      }
+
+      body.innerHTML = filtered.map((f) => {
+        const loc = f.line ? `${f.location || "-"}:${f.line}` : (f.location || "-");
+        return `
+          <tr>
+            <td><span class="badge sev-${esc(f.severity.toLowerCase())}">${esc(f.severity)}</span></td>
+            <td><code>${esc(f.module.toUpperCase())}</code></td>
+            <td><code>${esc(f.cwe)}</code></td>
+            <td><code>${esc(loc)}</code></td>
+            <td>${bidiText(f.message)}</td>
+            <td>${bidiText(f.recommendation)}</td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    function renderSummary(data) {
+      allFindings = data.findings || [];
+      activeModule = "ALL";
+      document.getElementById("emptyState").classList.add("hidden");
+      document.getElementById("resultsArea").classList.remove("hidden");
+
+      const scoreColor = data.security_score >= 80 ? "#15803d" : (data.security_score >= 50 ? "#b45309" : "#b91c1c");
+      const s = data.by_severity;
+      document.getElementById("kpiGrid").innerHTML = `
+        <div class="kpi"><div class="label">درجة الأمان</div><div class="val" dir="ltr" style="color:${scoreColor}">${data.security_score} / 100</div></div>
+        <div class="kpi"><div class="label">Critical</div><div class="val" style="color:var(--critical)">${s.Critical}</div></div>
+        <div class="kpi"><div class="label">High</div><div class="val" style="color:var(--high)">${s.High}</div></div>
+        <div class="kpi"><div class="label">Medium</div><div class="val" style="color:var(--medium)">${s.Medium}</div></div>
+        <div class="kpi"><div class="label">Low</div><div class="val" style="color:var(--low)">${s.Low}</div></div>
+        <div class="kpi"><div class="label">Info</div><div class="val" style="color:var(--info)">${s.Info}</div></div>
+      `;
+
+      const mods = data.by_module || {};
+      const chips = [`<button type="button" class="chip active" data-mod="ALL">الكل (${allFindings.length})</button>`];
+      for (const [k, v] of Object.entries(mods)) {
+        if (v > 0) {
+          chips.push(`<button type="button" class="chip" data-mod="${esc(k)}">${esc(k.toUpperCase())} (${v})</button>`);
+        }
+      }
+      const chipWrap = document.getElementById("moduleChips");
+      chipWrap.innerHTML = chips.join("");
+      chipWrap.querySelectorAll(".chip").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          chipWrap.querySelectorAll(".chip").forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          activeModule = btn.dataset.mod;
+          renderTable();
+        });
+      });
+
+      renderTable();
+    }
+
+    document.getElementById("auditForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      showError("");
+      setLoading(true);
+      try {
+        const res = await fetch("/api/audit", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            path: document.getElementById("projectPath").value,
+            url: document.getElementById("targetUrl").value,
+            offline: document.getElementById("optOffline").checked,
+            skip_git: document.getElementById("optSkipGit").checked,
+            production_profile: document.getElementById("optProd").checked,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "حدث خطأ أثناء الفحص.");
+        renderSummary(data);
+      } catch (err) {
+        showError(err.message);
+      } finally {
+        setLoading(false);
+      }
+    });
+
+    document.getElementById("btnBenchmark").addEventListener("click", async () => {
+      showError("");
+      setLoading(true);
+      try {
+        const res = await fetch("/api/benchmark");
+        const b = await res.json();
+        document.getElementById("benchmarkPanel").classList.remove("hidden");
+        const fpFnColor = (b.FP === 0 && b.FN === 0) ? "#15803d" : "#b91c1c";
+        document.getElementById("benchmarkKpis").innerHTML = `
+          <div class="kpi"><div class="label">إجمالي الحالات</div><div class="val" dir="ltr">${b.total_cases}</div></div>
+          <div class="kpi"><div class="label">TP / TN</div><div class="val" dir="ltr" style="color:#15803d">${b.TP} / ${b.TN}</div></div>
+          <div class="kpi"><div class="label">FP / FN</div><div class="val" dir="ltr" style="color:${fpFnColor}">${b.FP} / ${b.FN}</div></div>
+          <div class="kpi"><div class="label">Precision</div><div class="val" dir="ltr">${(b.precision * 100).toFixed(1)}%</div></div>
+          <div class="kpi"><div class="label">Recall</div><div class="val" dir="ltr">${(b.recall * 100).toFixed(1)}%</div></div>
+          <div class="kpi"><div class="label">F1-Score</div><div class="val" dir="ltr">${(b.f1_score * 100).toFixed(1)}%</div></div>
+        `;
+      } catch (err) {
+        showError(err.message);
+      } finally {
+        setLoading(false);
+      }
+    });
+
+    async function signOffAsvs(asvsId) {
+      const reviewer = prompt("اسم المراجع المعتمد لهذا البند:", "Lead Security Reviewer");
+      if (!reviewer) return;
+      const res = await fetch("/api/asvs/signoff", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ asvs_id: asvsId, signed_by: reviewer }),
+      });
+      if (res.ok) document.getElementById("btnAsvs").click();
+    }
+
+    document.getElementById("btnPortfolio").addEventListener("click", async () => {
+      showError("");
+      try {
+        const res = await fetch("/api/portfolio");
+        const data = await res.json();
+        const projects = data.projects || [];
+        document.getElementById("portfolioPanel").classList.remove("hidden");
+        const body = document.getElementById("portfolioBody");
+        if (!projects.length) {
+          body.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#64748b;">لا توجد مشاريع مسجلة في المحفظة بعد.</td></tr>';
+          return;
+        }
+        body.innerHTML = projects.map((p) => {
+          const delta = p.score_delta > 0 ? `+${p.score_delta}` : String(p.score_delta);
+          return `<tr><td><code>${esc(p.project_label)}</code></td><td><strong dir="ltr">${p.security_score} / 100</strong></td><td dir="ltr">${esc(delta)}</td><td dir="ltr">${p.critical} / ${p.high}</td><td>${p.total_scans}</td></tr>`;
+        }).join("");
+      } catch (err) {
+        showError(err.message);
+      }
+    });
+
+    document.getElementById("btnAsvs").addEventListener("click", async () => {
+      showError("");
+      try {
+        const res = await fetch("/api/asvs");
+        const data = await res.json();
+        document.getElementById("asvsPanel").classList.remove("hidden");
+        const body = document.getElementById("asvsBody");
+        body.innerHTML = (data.items || []).map((it) => {
+          let badge = '<span class="badge" style="background:#15803d">AUTO PASS</span>';
+          if (it.signed_by) {
+            badge = `<span class="badge" style="background:#15803d">SIGNED (${esc(it.signed_by)})</span>`;
+          } else if (it.status === "AUTO_FAIL") {
+            badge = '<span class="badge sev-high">AUTO FAIL</span>';
+          } else if (it.status === "MANUAL_REVIEW") {
+            badge = `<button type="button" class="btn-secondary" style="padding:4px 10px;font-size:0.8rem;" onclick="signOffAsvs('${esc(it.id)}')">توقيع واعتماد بشري</button>`;
+          }
+          return `<tr><td><code>${esc(it.id)}</code></td><td>${esc(it.category)}</td><td>${esc(it.title)}</td><td>${badge}</td></tr>`;
+        }).join("");
+      } catch (err) {
+        showError(err.message);
+      }
+    });
+
+    document.getElementById("btnHistory").addEventListener("click", async () => {
+      showError("");
+      try {
+        const res = await fetch("/api/history");
+        const data = await res.json();
+        const items = data.items || [];
+        document.getElementById("historyPanel").classList.remove("hidden");
+        const body = document.getElementById("historyBody");
+        if (!items.length) {
+          body.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#64748b;">لا توجد فحوصات مسجلة بعد.</td></tr>';
+          return;
+        }
+        body.innerHTML = items.map((it) => `
+          <tr>
+            <td><code>${esc((it.generated_at || "").slice(0, 19).replace("T", " "))}</code></td>
+            <td><code>${esc(it.project_label)}</code></td>
+            <td><strong dir="ltr">${it.security_score} / 100</strong></td>
+            <td>${it.findings_count}</td>
+            <td dir="ltr">${it.critical} / ${it.high}</td>
+          </tr>
+        `).join("");
+      } catch (err) {
+        showError(err.message);
+      }
+    });
+
+    document.getElementById("btnFixPreview").addEventListener("click", async () => {
+      showError("");
+      try {
+        const res = await fetch("/api/fix-preview");
+        const data = await res.json();
+        const props = data.proposals || [];
+        document.getElementById("fixPanel").classList.remove("hidden");
+        const wrap = document.getElementById("fixBody");
+        if (!props.length) {
+          wrap.innerHTML = '<div style="color:#64748b;">لا توجد إصلاحات تلقائية مقترحة (شغّل الفحص أولاً إذا لم تقم بذلك).</div>';
+          return;
+        }
+        wrap.innerHTML = props.map((p) => `
+          <div style="margin-bottom:14px;">
+            <div style="font-weight:700;margin-bottom:4px;">${esc(p.description)} <code>${esc(p.rule)}</code></div>
+            <pre dir="ltr" style="background:#0f172a;color:#e2e8f0;padding:12px;border-radius:8px;overflow:auto;font-size:0.82rem;margin:0;">${esc(p.diff)}</pre>
+          </div>
+        `).join("");
+      } catch (err) {
+        showError(err.message);
+      }
+    });
+
+    document.getElementById("searchInput").addEventListener("input", renderTable);
+    document.getElementById("sevFilter").addEventListener("change", renderTable);
+  </script>
+</body>
+</html>
