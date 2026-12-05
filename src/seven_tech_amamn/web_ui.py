@@ -1,6 +1,7 @@
 import json
 import sys
 import tempfile
+import urllib.parse
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -117,10 +118,16 @@ class AuditorRequestHandler(BaseHTTPRequestHandler):
             self._send_file_bytes(raw, "application/json; charset=utf-8", "seven-tech-amamn-report.json")
             return
 
-        if self.path == "/api/export/html":
+        if self.path.startswith("/api/export/html"):
             if not LAST_SCAN_STATE["summary"]:
                 self._send_json({"error": "لا توجد نتائج فحص لتصديرها بعد."}, HTTPStatus.BAD_REQUEST)
                 return
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            company = (qs.get("company") or ["Seven Tech Amamn"])[0].strip() or "Seven Tech Amamn"
+            proj_name = (qs.get("project") or [""])[0].strip() or None
+            lang = (qs.get("lang") or ["ar"])[0].strip()
+            if lang not in {"ar", "en"}:
+                lang = "ar"
             asvs_data = evaluate_asvs_checklist(LAST_SCAN_STATE["findings"])
             proj = LAST_SCAN_STATE.get("project_path")
             if proj and HISTORY_STORE:
@@ -129,7 +136,14 @@ class AuditorRequestHandler(BaseHTTPRequestHandler):
                     if it["id"] in signoffs:
                         it["signed_by"] = signoffs[it["id"]]["signed_by"]
             with tempfile.NamedTemporaryFile(suffix=".html", delete=True) as tmp:
-                export_html(LAST_SCAN_STATE["summary"], tmp.name, asvs=asvs_data)
+                export_html(
+                    LAST_SCAN_STATE["summary"],
+                    tmp.name,
+                    company_name=company,
+                    lang=lang,
+                    project_name=proj_name,
+                    asvs=asvs_data,
+                )
                 data = Path(tmp.name).read_bytes()
             self._send_file_bytes(data, "text/html; charset=utf-8", "seven-tech-amamn-report.html")
             return
@@ -186,7 +200,7 @@ class AuditorRequestHandler(BaseHTTPRequestHandler):
 
         if not target_url and not project_path:
             self._send_json(
-                {"error": "يرجى إدخال مسار مشروع محلي أو رابط localhost واحد على الأقل."},
+                {"error": "يرجى إدخال مسار مشروع محلي أو رابط  واحد على الأقل."},
                 HTTPStatus.BAD_REQUEST,
             )
             return

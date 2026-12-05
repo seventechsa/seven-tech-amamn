@@ -1,31 +1,45 @@
+import ipaddress
+import socket
+import ssl
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timezone
 from typing import List
 
 from ..models import Finding
 
-ALLOWED_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
-
-def validate_local_url(url: str) -> urllib.parse.ParseResult:
+def validate_http_url(url: str) -> urllib.parse.ParseResult:
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in {"http", "https"}:
         raise ValueError("يجب أن يبدأ الرابط بـ http:// أو https://")
-    if parsed.hostname not in ALLOWED_HOSTS:
-        raise ValueError(
-            f"مرفوض: الفحص مقيّد بالبيئة المحلية فقط ({', '.join(sorted(ALLOWED_HOSTS))})."
-        )
+    host = parsed.hostname
+    if not host:
+        raise ValueError("رابط غير صالح: لا يحتوي على اسم نطاق أو عنوان IP.")
+
+    # SSRF guard: block link-local / cloud metadata addresses (e.g. 169.254.169.254)
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_link_local or ip.is_multicast or ip.is_unspecified:
+            raise ValueError("مرفوض: لا يُسمح بفحص عناوين Link-Local أو Cloud Metadata (حماية SSRF).")
+    except ValueError as exc:
+        if "حماية SSRF" in str(exc):
+            raise
     return parsed
 
 
-def audit_http_headers(url: str, timeout: int = 5) -> List[Finding]:
-    parsed = validate_local_url(url)
+# Backward-compatible alias
+validate_local_url = validate_http_url
+
+
+def audit_http_headers(url: str, timeout: int = 8) -> List[Finding]:
+    parsed = validate_http_url(url)
     findings: List[Finding] = []
 
     req = urllib.request.Request(
         url,
-        headers={"User-Agent": "DefensiveLocalAuditor/2.0 (Academic Passive Check)"},
+        headers={"User-Agent": "SevenTechAmamn/2.2 (Passive Security Header Check)"},
         method="GET",
     )
 
@@ -37,7 +51,7 @@ def audit_http_headers(url: str, timeout: int = 5) -> List[Finding]:
         headers = {k.lower(): v for k, v in err.headers.items()}
         set_cookies = err.headers.get_all("Set-Cookie") or []
     except urllib.error.URLError as err:
-        raise RuntimeError(f"تعذر الاتصال بالخادم المحلي: {err.reason}") from err
+        raise RuntimeError(f"تعذر الاتصال بالرابط المطلوب: {err.reason}") from err
 
     required_headers = [
         (
@@ -173,6 +187,85 @@ def audit_http_headers(url: str, timeout: int = 5) -> List[Finding]:
                 "إعداد CORS غير آمن: Access-Control-Allow-Origin: * مع Allow-Credentials: true.",
                 "حدّد النطاقات المسموح بها صراحةً بدلاً من استخدام الرمز *.",
                 location=url,
+            )
+        )
+
+    # Passive TLS/SSL certificate expiry check for HTTPS URLs
+    if parsed.scheme == "https" and parsed.hostname:
+        port = parsed.port or 443
+        try:
+            ctx = ssl.create_default_context()
+            with socket.create_connection((parsed.hostname, port), timeout=timeout) as sock:
+                with ctx.wrap_socket(sock, server_hostname=parsed.hostname) as ssock:
+                    cert = ssock.getpeercert() or {}
+                    not_after = cert.get("notAfter")
+                    if not_after:
+                        exp = datetime.strptime(not_after, "%b %d %H:%M:%S %Y %Z").replace(tzinfo=timezone.utc)
+                        days_left = (exp - datetime.now(timezone.utc)).days
+                        if days_left < 0:
+                            findings.append(
+                                Finding(
+                                    "http",
+                                    "tls-certificate-expired",
+                                    "Critical",
+                                    "CWE-298",
+                                    "A02:2021-Cryptographic Failures",
+                                    f"شهادة SSL/TLS منتهية الصلاحية منذ {abs(days_left)} يوماً.",
+                                    "جدّد شهادة SSL/TLS فوراً وفعّل التجديد التلقائي (مثل Certbot/Let's Encrypt).",
+                                    location=url,
+                                )
+                            )
+                        elif days_left <= 30:
+                            findings.append(
+                                Finding(
+                                    "http",
+                                    "tls-certificate-expiring-soon",
+                                    "Medium",
+                                    "CWE-298",
+                                    "A02:2021-Cryptographic Failures",
+                                    f"شهادة SSL/TLS ستنتهي خلال {days_left} يوماً فقط.",
+                                    "جدّد الشهادة وتأكد من عمل التجديد التلقائي قبل انتهائها.",
+                                    location=url,
+                                )
+                            )
+        except ssl.SSLError as ssl_err:
+            findings.append(
+                Finding(
+                    "http",
+                    "tls-certificate-invalid",
+                    "High",
+                    "CWE-295",
+                    "A02:2021-Cryptographic Failures",
+                    f"مشكلة في التحقق من شهادة SSL/TLS: {ssl_err}",
+                    "تأكد من تثبيت سلسلة شهادات صالحة وموثوقة ومطابقة لاسم النطاق.",
+                    location=url,
+                )
+            )
+        except OSError:
+            pass
+
+    # Passive /.well-known/security.txt check (RFC 9116)
+    sec_txt_url = f"{parsed.scheme}://{parsed.netloc}/.well-known/security.txt"
+    try:
+        sec_req = urllib.request.Request(
+            sec_txt_url,
+            headers={"User-Agent": "SevenTechAmamn/2.3 (Passive Security Check)"},
+            method="GET",
+        )
+        with urllib.request.urlopen(sec_req, timeout=3) as sec_resp:
+            if sec_resp.status != 200:
+                raise urllib.error.HTTPError(sec_txt_url, sec_resp.status, "Not OK", sec_resp.headers, None)
+    except Exception:
+        findings.append(
+            Finding(
+                "http",
+                "missing-security-txt",
+                "Info",
+                "CWE-710",
+                "A05:2021-Security Misconfiguration",
+                "غياب ملف /.well-known/security.txt (معيار RFC 9116 للإبلاغ المسؤول عن الثغرات).",
+                "أضف ملف /.well-known/security.txt يحتوي بريد التواصل الأمني لتمكين الإبلاغ المسؤول.",
+                location=sec_txt_url,
             )
         )
 

@@ -34,11 +34,13 @@ class SevenTechAmamnTestSuite(unittest.TestCase):
         self.assertEqual(scan_source_content(php_code, "doc.php"), [])
         self.assertEqual(scan_source_content(js_code, "doc.js"), [])
 
-    def test_localhost_restriction_rejects_external(self) -> None:
+    def test_url_validation_and_ssrf_protection(self) -> None:
+        self.assertEqual(validate_local_url("http://127.0.0.1:8000/app").hostname, "127.0.0.1")
+        self.assertEqual(validate_local_url("https://example.com").hostname, "example.com")
         with self.assertRaises(ValueError):
-            validate_local_url("https://example.com")
-        parsed = validate_local_url("http://127.0.0.1:8000/app")
-        self.assertEqual(parsed.hostname, "127.0.0.1")
+            validate_local_url("file:///etc/passwd")
+        with self.assertRaises(ValueError):
+            validate_local_url("http://169.254.169.254/latest/meta-data/")
 
     def test_custom_rules_yaml_autofix_history_and_pr_comment(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

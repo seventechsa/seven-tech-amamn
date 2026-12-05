@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
+
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -19,7 +20,11 @@
       --low: #2563eb;
       --info: #475569;
     }
-    * { box-sizing: border-box; }
+
+    * {
+      box-sizing: border-box;
+    }
+
     body {
       margin: 0;
       font-family: "IBM Plex Sans Arabic", "Cairo", system-ui, -apple-system, sans-serif;
@@ -27,12 +32,14 @@
       color: var(--text);
       line-height: 1.6;
     }
+
     .topbar {
       background: #0f172a;
       color: #f8fafc;
       padding: 16px 24px;
       border-bottom: 3px solid var(--primary);
     }
+
     .topbar-inner {
       max-width: 1240px;
       margin: 0 auto;
@@ -42,8 +49,19 @@
       gap: 12px;
       flex-wrap: wrap;
     }
-    .brand h1 { margin: 0; font-size: 1.25rem; font-weight: 800; }
-    .brand p { margin: 2px 0 0; font-size: 0.85rem; color: #94a3b8; }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 1.25rem;
+      font-weight: 800;
+    }
+
+    .brand p {
+      margin: 2px 0 0;
+      font-size: 0.85rem;
+      color: #94a3b8;
+    }
+
     .pill-local {
       background: rgba(20, 184, 166, 0.16);
       color: #5eead4;
@@ -53,7 +71,13 @@
       font-size: 0.8rem;
       font-weight: 600;
     }
-    .container { max-width: 1240px; margin: 22px auto; padding: 0 20px 48px; }
+
+    .container {
+      max-width: 1240px;
+      margin: 22px auto;
+      padding: 0 20px 48px;
+    }
+
     .panel {
       background: var(--surface);
       border: 1px solid var(--border);
@@ -61,13 +85,22 @@
       padding: 20px;
       margin-bottom: 18px;
     }
+
     .form-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
       gap: 14px;
     }
-    label { display: block; font-size: 0.88rem; font-weight: 700; margin-bottom: 6px; }
-    input[type="text"], select {
+
+    label {
+      display: block;
+      font-size: 0.88rem;
+      font-weight: 700;
+      margin-bottom: 6px;
+    }
+
+    input[type="text"],
+    select {
       width: 100%;
       padding: 10px 12px;
       border: 1px solid var(--border);
@@ -76,7 +109,13 @@
       background: #fff;
       color: var(--text);
     }
-    input[dir="ltr"] { direction: ltr; text-align: left; font-family: ui-monospace, SFMono-Regular, monospace; }
+
+    input[dir="ltr"] {
+      direction: ltr;
+      text-align: left;
+      font-family: ui-monospace, SFMono-Regular, monospace;
+    }
+
     .options-row {
       display: flex;
       gap: 18px;
@@ -85,9 +124,28 @@
       margin-top: 14px;
       justify-content: space-between;
     }
-    .checks { display: flex; gap: 16px; flex-wrap: wrap; }
-    .check-label { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; font-size: 0.9rem; cursor: pointer; }
-    .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+
+    .checks {
+      display: flex;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .check-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 500;
+      font-size: 0.9rem;
+      cursor: pointer;
+    }
+
+    .actions {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
     button {
       border: none;
       border-radius: 8px;
@@ -98,11 +156,30 @@
       transition: background 0.15s ease, opacity 0.15s ease;
       font-family: inherit;
     }
-    button:disabled { opacity: 0.6; cursor: not-allowed; }
-    .btn-primary { background: var(--primary); color: #fff; }
-    .btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
-    .btn-secondary { background: #e2e8f0; color: #0f172a; }
-    .btn-secondary:hover:not(:disabled) { background: #cbd5e1; }
+
+    button:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--primary);
+      color: #fff;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--primary-hover);
+    }
+
+    .btn-secondary {
+      background: #e2e8f0;
+      color: #0f172a;
+    }
+
+    .btn-secondary:hover:not(:disabled) {
+      background: #cbd5e1;
+    }
+
     .alert {
       padding: 12px 16px;
       border-radius: 8px;
@@ -110,14 +187,26 @@
       font-size: 0.92rem;
       display: none;
     }
-    .alert-error { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; }
-    .alert-loading { background: #f0fdfa; border: 1px solid #99f6e4; color: #115e59; }
+
+    .alert-error {
+      background: #fef2f2;
+      border: 1px solid #fecaca;
+      color: #991b1b;
+    }
+
+    .alert-loading {
+      background: #f0fdfa;
+      border: 1px solid #99f6e4;
+      color: #115e59;
+    }
+
     .kpi-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
       gap: 12px;
       margin-bottom: 16px;
     }
+
     .kpi {
       background: var(--surface);
       border: 1px solid var(--border);
@@ -125,9 +214,25 @@
       padding: 14px;
       text-align: center;
     }
-    .kpi .label { font-size: 0.82rem; color: var(--muted); }
-    .kpi .val { font-size: 1.65rem; font-weight: 800; margin-top: 2px; }
-    .chips { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+
+    .kpi .label {
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+
+    .kpi .val {
+      font-size: 1.65rem;
+      font-weight: 800;
+      margin-top: 2px;
+    }
+
+    .chips {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+
     .chip {
       border: 1px solid var(--border);
       background: #f8fafc;
@@ -137,7 +242,13 @@
       font-size: 0.82rem;
       cursor: pointer;
     }
-    .chip.active { background: #0f172a; color: #fff; border-color: #0f172a; }
+
+    .chip.active {
+      background: #0f172a;
+      color: #fff;
+      border-color: #0f172a;
+    }
+
     .toolbar {
       display: flex;
       gap: 10px;
@@ -146,13 +257,49 @@
       align-items: center;
       margin-bottom: 14px;
     }
-    .toolbar-filters { display: flex; gap: 10px; flex-wrap: wrap; flex: 1; min-width: 260px; }
-    .toolbar-filters input { max-width: 320px; }
-    .toolbar-filters select { max-width: 210px; min-width: 195px; white-space: nowrap; }
-    .table-wrap { overflow-x: auto; }
-    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
-    th, td { padding: 11px 12px; border-bottom: 1px solid var(--border); text-align: right; vertical-align: top; }
-    th { background: #f1f5f9; font-weight: 700; white-space: nowrap; }
+
+    .toolbar-filters {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      flex: 1;
+      min-width: 260px;
+    }
+
+    .toolbar-filters input {
+      max-width: 320px;
+    }
+
+    .toolbar-filters select {
+      max-width: 210px;
+      min-width: 195px;
+      white-space: nowrap;
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.9rem;
+    }
+
+    th,
+    td {
+      padding: 11px 12px;
+      border-bottom: 1px solid var(--border);
+      text-align: right;
+      vertical-align: top;
+    }
+
+    th {
+      background: #f1f5f9;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
     code {
       background: #f1f5f9;
       padding: 2px 6px;
@@ -162,9 +309,24 @@
       unicode-bidi: isolate;
       display: inline-block;
     }
-    td:nth-child(1), td:nth-child(2), td:nth-child(3) { white-space: nowrap; }
-    td:nth-child(4) { min-width: 200px; max-width: 300px; }
-    td:nth-child(4) code { white-space: normal; overflow-wrap: anywhere; word-break: normal; }
+
+    td:nth-child(1),
+    td:nth-child(2),
+    td:nth-child(3) {
+      white-space: nowrap;
+    }
+
+    td:nth-child(4) {
+      min-width: 200px;
+      max-width: 300px;
+    }
+
+    td:nth-child(4) code {
+      white-space: normal;
+      overflow-wrap: anywhere;
+      word-break: normal;
+    }
+
     .badge {
       display: inline-block;
       padding: 3px 10px;
@@ -174,21 +336,45 @@
       font-weight: 700;
       white-space: nowrap;
     }
-    .sev-critical { background: var(--critical); }
-    .sev-high { background: var(--high); }
-    .sev-medium { background: var(--medium); }
-    .sev-low { background: var(--low); }
-    .sev-info { background: var(--info); }
-    .hidden { display: none; }
-    .empty-state { text-align: center; padding: 36px 16px; color: var(--muted); }
+
+    .sev-critical {
+      background: var(--critical);
+    }
+
+    .sev-high {
+      background: var(--high);
+    }
+
+    .sev-medium {
+      background: var(--medium);
+    }
+
+    .sev-low {
+      background: var(--low);
+    }
+
+    .sev-info {
+      background: var(--info);
+    }
+
+    .hidden {
+      display: none;
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 36px 16px;
+      color: var(--muted);
+    }
   </style>
 </head>
+
 <body>
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
         <h1>Seven Tech Amamn — مدقق الأمان الدفاعي</h1>
-        <p>فحص الكود المصدري، تدفق البيانات، الصلاحيات، قوالب الواجهة، التبعيات (OSV)، وترويسات localhost</p>
+        <p>فحص الكود المصدري، تدفق البيانات، الصلاحيات، قوالب الواجهة، التبعيات (OSV)، وترويسات </p>
       </div>
       <span class="pill-local">البيئة المحلية فقط • 127.0.0.1</span>
     </div>
@@ -200,16 +386,19 @@
         <div class="form-grid">
           <div>
             <label for="projectPath">مسار مجلد المشروع المحلي (--path)</label>
-            <input id="projectPath" type="text" dir="ltr" placeholder="/Applications/MAMP/htdocs/my-project" value="/Applications/MAMP/htdocs/7ai-academy-system" />
+            <input id="projectPath" type="text" dir="ltr" placeholder="/Applications/MAMP/htdocs/my-project"
+              value="/Applications/MAMP/htdocs/7ai-academy-system" />
           </div>
           <div>
-            <label for="targetUrl">رابط التطبيق المحلي اختيارياً (--url — localhost فقط)</label>
-            <input id="targetUrl" type="text" dir="ltr" placeholder="http://localhost/my-project/public/" value="http://localhost/7ai-academy-system/public/" />
+            <label for="targetUrl">رابط التطبيق المحلي اختيارياً (--url — فقط)</label>
+            <input id="targetUrl" type="text" dir="ltr" placeholder="http:///my-project/public/"
+              value="http:///7ai-academy-system/public/" />
           </div>
         </div>
         <div class="options-row">
           <div class="checks">
-            <label class="check-label"><input type="checkbox" id="optProd" /> وضع جاهزية الإنتاج (Production Profile)</label>
+            <label class="check-label"><input type="checkbox" id="optProd" /> وضع جاهزية الإنتاج (Production
+              Profile)</label>
             <label class="check-label"><input type="checkbox" id="optOffline" /> وضع غير متصل (تخطي OSV.dev)</label>
             <label class="check-label"><input type="checkbox" id="optSkipGit" /> تخطي فحص سجل Git التاريخي</label>
           </div>
@@ -226,17 +415,25 @@
     </section>
 
     <div id="errorBox" class="alert alert-error" role="alert"></div>
-    <div id="loadingBox" class="alert alert-loading" role="status">جارٍ تشغيل الفحص الدفاعي وتحليل الملفات والتبعيات...</div>
+    <div id="loadingBox" class="alert alert-loading" role="status">جارٍ تشغيل الفحص الدفاعي وتحليل الملفات والتبعيات...
+    </div>
 
     <section id="portfolioPanel" class="panel hidden" aria-label="محفظة المشاريع">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
         <h2 style="margin:0;font-size:1.08rem;">محفظة المشاريع للفرق (Multi-Project Portfolio)</h2>
-        <button type="button" class="btn-secondary" onclick="document.getElementById('portfolioPanel').classList.add('hidden')">إغلاق</button>
+        <button type="button" class="btn-secondary"
+          onclick="document.getElementById('portfolioPanel').classList.add('hidden')">إغلاق</button>
       </div>
       <div class="table-wrap">
         <table>
           <thead>
-            <tr><th>المشروع</th><th>آخر درجة أمان</th><th>التغيّر</th><th>Critical / High</th><th>عدد الفحوصات</th></tr>
+            <tr>
+              <th>المشروع</th>
+              <th>آخر درجة أمان</th>
+              <th>التغيّر</th>
+              <th>Critical / High</th>
+              <th>عدد الفحوصات</th>
+            </tr>
           </thead>
           <tbody id="portfolioBody"></tbody>
         </table>
@@ -246,12 +443,18 @@
     <section id="asvsPanel" class="panel hidden" aria-label="قائمة التحقق OWASP ASVS">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
         <h2 style="margin:0;font-size:1.08rem;">قائمة التحقق الموجهة قبل النشر (OWASP ASVS v4.0)</h2>
-        <button type="button" class="btn-secondary" onclick="document.getElementById('asvsPanel').classList.add('hidden')">إغلاق</button>
+        <button type="button" class="btn-secondary"
+          onclick="document.getElementById('asvsPanel').classList.add('hidden')">إغلاق</button>
       </div>
       <div class="table-wrap">
         <table>
           <thead>
-            <tr><th>البند</th><th>الفئة</th><th>المعيار الأمني</th><th>الحالة / الاعتماد</th></tr>
+            <tr>
+              <th>البند</th>
+              <th>الفئة</th>
+              <th>المعيار الأمني</th>
+              <th>الحالة / الاعتماد</th>
+            </tr>
           </thead>
           <tbody id="asvsBody"></tbody>
         </table>
@@ -261,7 +464,8 @@
     <section id="benchmarkPanel" class="panel hidden" aria-label="نتائج القياس الأكاديمي">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
         <h2 style="margin:0;font-size:1.08rem;">نتائج القياس الأكاديمي (Benchmark Suite)</h2>
-        <button type="button" class="btn-secondary" onclick="document.getElementById('benchmarkPanel').classList.add('hidden')">إغلاق</button>
+        <button type="button" class="btn-secondary"
+          onclick="document.getElementById('benchmarkPanel').classList.add('hidden')">إغلاق</button>
       </div>
       <div id="benchmarkKpis" class="kpi-grid"></div>
     </section>
@@ -269,12 +473,20 @@
     <section id="historyPanel" class="panel hidden" aria-label="سجل الفحوصات السابقة">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
         <h2 style="margin:0;font-size:1.08rem;">سجل الفحوصات وتطور الأمان (SQLite Metadata Only)</h2>
-        <button type="button" class="btn-secondary" onclick="document.getElementById('historyPanel').classList.add('hidden')">إغلاق</button>
+        <button type="button" class="btn-secondary"
+          onclick="document.getElementById('historyPanel').classList.add('hidden')">إغلاق</button>
       </div>
+      <div id="trendChartWrap" style="margin-bottom:16px;"></div>
       <div class="table-wrap">
         <table>
           <thead>
-            <tr><th>التاريخ</th><th>المشروع</th><th>درجة الأمان</th><th>الإجمالي</th><th>Critical / High</th></tr>
+            <tr>
+              <th>التاريخ</th>
+              <th>المشروع</th>
+              <th>درجة الأمان</th>
+              <th>الإجمالي</th>
+              <th>Critical / High</th>
+            </tr>
           </thead>
           <tbody id="historyBody"></tbody>
         </table>
@@ -284,7 +496,8 @@
     <section id="fixPanel" class="panel hidden" aria-label="معاينة الإصلاحات التلقائية">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
         <h2 style="margin:0;font-size:1.08rem;">معاينة الإصلاحات الآمنة المقترحة (Auto-Fix Diff)</h2>
-        <button type="button" class="btn-secondary" onclick="document.getElementById('fixPanel').classList.add('hidden')">إغلاق</button>
+        <button type="button" class="btn-secondary"
+          onclick="document.getElementById('fixPanel').classList.add('hidden')">إغلاق</button>
       </div>
       <div id="fixBody"></div>
     </section>
@@ -305,10 +518,16 @@
               <option value="Info">Info</option>
             </select>
           </div>
-          <div class="actions">
-            <a href="/api/export/html"><button type="button" class="btn-secondary">تصدير HTML</button></a>
-            <a href="/api/export/sarif"><button type="button" class="btn-secondary">تصدير SARIF</button></a>
-            <a href="/api/export/json"><button type="button" class="btn-secondary">تصدير JSON</button></a>
+          <div class="actions" style="align-items:center;">
+            <input id="wlCompany" type="text" placeholder="اسم الشركة (White-Label)" value="Seven Tech" style="width:155px;padding:8px 10px;font-size:0.84rem;" />
+            <input id="wlProject" type="text" placeholder="اسم المشروع (اختياري)" style="width:145px;padding:8px 10px;font-size:0.84rem;" />
+            <select id="wlLang" style="width:92px;min-width:92px;padding:8px 10px;font-size:0.84rem;">
+              <option value="ar">عربي</option>
+              <option value="en">English</option>
+            </select>
+            <button type="button" id="btnExportHtml" class="btn-primary" style="padding:8px 14px;font-size:0.85rem;">تصدير HTML/PDF</button>
+            <a href="/api/export/sarif"><button type="button" class="btn-secondary" style="padding:8px 12px;font-size:0.85rem;">SARIF</button></a>
+            <a href="/api/export/json"><button type="button" class="btn-secondary" style="padding:8px 12px;font-size:0.85rem;">JSON</button></a>
           </div>
         </div>
 
@@ -333,7 +552,8 @@
     </section>
 
     <section id="emptyState" class="panel empty-state">
-      أدخل مسار مشروعك المحلي أو رابط <code>localhost</code> ثم اضغط <strong>بدء الفحص الدفاعي</strong> لعرض التقرير التفاعلي.
+      أدخل مسار مشروعك المحلي أو رابط <code></code> ثم اضغط <strong>بدء الفحص الدفاعي</strong> لعرض
+      التقرير التفاعلي.
     </section>
   </main>
 
@@ -533,6 +753,43 @@
       }
     });
 
+    document.getElementById("btnExportHtml").addEventListener("click", () => {
+      const qs = new URLSearchParams({
+        company: document.getElementById("wlCompany").value || "Seven Tech Amamn",
+        project: document.getElementById("wlProject").value || "",
+        lang: document.getElementById("wlLang").value || "ar",
+      });
+      window.location.href = `/api/export/html?${qs.toString()}`;
+    });
+
+    function renderTrendChart(items) {
+      const wrap = document.getElementById("trendChartWrap");
+      if (!items || items.length < 2) {
+        wrap.innerHTML = "";
+        return;
+      }
+      const ordered = [...items].reverse().slice(-12);
+      const w = 680, h = 150, pad = 28;
+      const stepX = (w - pad * 2) / Math.max(1, ordered.length - 1);
+      const pts = ordered.map((it, idx) => {
+        const x = pad + idx * stepX;
+        const y = h - pad - ((Math.max(0, Math.min(100, it.security_score)) / 100) * (h - pad * 2));
+        return { x: x.toFixed(1), y: y.toFixed(1), score: it.security_score };
+      });
+      const poly = pts.map((p) => `${p.x},${p.y}`).join(" ");
+      const dots = pts.map((p) => `<circle cx="${p.x}" cy="${p.y}" r="4" fill="#0f766e" /><text x="${p.x}" y="${Number(p.y) - 8}" text-anchor="middle" font-size="11" fill="#0f172a" font-weight="700">${p.score}</text>`).join("");
+      wrap.innerHTML = `
+        <div style="background:#f8fafc;border:1px solid var(--border);border-radius:10px;padding:12px;">
+          <div style="font-size:0.84rem;color:var(--muted);margin-bottom:6px;font-weight:700;">منحنى تطور درجة الأمان (آخر ${ordered.length} فحوصات)</div>
+          <svg viewBox="0 0 ${w} ${h}" style="width:100%;max-height:170px;display:block;" dir="ltr">
+            <line x1="${pad}" y1="${h - pad}" x2="${w - pad}" y2="${h - pad}" stroke="#cbd5e1" stroke-width="1" />
+            <line x1="${pad}" y1="${pad}" x2="${w - pad}" y2="${pad}" stroke="#e2e8f0" stroke-dasharray="4 4" stroke-width="1" />
+            <polyline fill="none" stroke="#0f766e" stroke-width="2.5" points="${poly}" />
+            ${dots}
+          </svg>
+        </div>`;
+    }
+
     document.getElementById("btnHistory").addEventListener("click", async () => {
       showError("");
       try {
@@ -540,6 +797,7 @@
         const data = await res.json();
         const items = data.items || [];
         document.getElementById("historyPanel").classList.remove("hidden");
+        renderTrendChart(items);
         const body = document.getElementById("historyBody");
         if (!items.length) {
           body.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#64748b;">لا توجد فحوصات مسجلة بعد.</td></tr>';
@@ -586,4 +844,5 @@
     document.getElementById("sevFilter").addEventListener("change", renderTable);
   </script>
 </body>
+
 </html>

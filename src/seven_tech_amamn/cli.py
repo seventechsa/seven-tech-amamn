@@ -34,9 +34,9 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     # scan subcommand
-    scan_p = subparsers.add_parser("scan", help="تشغيل الفحص الأمني الدفاعي على مشروع محلي أو رابط localhost")
+    scan_p = subparsers.add_parser("scan", help="تشغيل الفحص الأمني الدفاعي على مشروع محلي أو رابط ")
     scan_p.add_argument("--path", help="مسار مجلد المشروع المحلي")
-    scan_p.add_argument("--url", help="رابط محلي فقط (localhost / 127.0.0.1 / ::1)")
+    scan_p.add_argument("--url", help="رابط محلي فقط ( / 127.0.0.1 / ::1)")
     scan_p.add_argument("--company", default="Seven Tech Amamn", help="اسم الشركة لتقارير White-Label HTML")
     scan_p.add_argument("--project-name", help="اسم المشروع للعرض في التقرير")
     scan_p.add_argument("--logo-url", help="رابط شعار الشركة لتقارير White-Label")

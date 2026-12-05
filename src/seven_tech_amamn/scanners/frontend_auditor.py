@@ -42,8 +42,6 @@ def audit_frontend_templates(project_path: str) -> List[Finding]:
                     continue
                 for m in EXT_SCRIPT_RE.finditer(line):
                     tag = m.group(0)
-                    if "localhost" in tag or "127.0.0.1" in tag:
-                        continue
                     if "integrity=" not in tag.lower():
                         findings.append(
                             Finding(

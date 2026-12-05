@@ -3,7 +3,7 @@
 منصة وأداة تدقيق أمني دفاعي متكاملة قبل النشر (**Pre-Release Defensive Security Platform**) للمطورين ووكالات البرمجة — تعمل محلياً بالكامل (Privacy-First) دون رفع الكود المصدري لأي خادم خارجي، وبدون أي مكتبات خارجية.
 
 ## المكونات والوحدات (12 وحدة دفاعية)
-1. **HTTP Passive Auditor (`http`):** فحص ترويسات الأمان و `Cookies` و `CORS` على `localhost` فقط.
+1. **HTTP Passive Auditor (`http`):** فحص ترويسات الأمان و `Cookies` و `CORS` على `` فقط.
 2. **SAST + Python AST + Structural Lexer (`sast`):** فحص PHP / Python / JS / TS مع عزل التعليقات والنصوص الحرفية وتحليل السياق ودعم `// auditor-ignore`.
 3. **Intra- & Cross-File PHP Taint (`taint`):** تتبع تدفق مدخلات المستخدم داخل دوال PHP وعبر الملفات (`Controller -> Service`).
 4. **Laravel Auditor (`laravel`):** `$guarded = []`، `session.php`، `cors.php`، `throttle`، وأمن رفع الملفات.
@@ -33,7 +33,7 @@ seven-tech-amamn init --path /path/to/project --with-ci
 # فحص شامل قبل النشر مع تقرير White-Label (عربي/إنجليزي + PDF + ASVS + SARIF + PR Comment)
 seven-tech-amamn scan \
   --path /path/to/project \
-  --url http://localhost/my-app/public/ \
+  --url http:///my-app/public/ \
   --profile production \
   --company "Seven Tech" \
   --lang ar \
