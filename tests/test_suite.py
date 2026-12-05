@@ -17,15 +17,17 @@ from seven_tech_amamn.autofix import PatchProposal, apply_proposals, generate_au
 from seven_tech_amamn.baseline import filter_against_baseline, save_baseline
 from seven_tech_amamn.benchmark import run_benchmark
 from seven_tech_amamn.context import ScanContext
+from seven_tech_amamn.coordinator import ScanRequest, scan as coordinator_scan
 from seven_tech_amamn.engine import run_all_scanners, run_audit_with_telemetry
 from seven_tech_amamn.history_store import HistoryStore
 from seven_tech_amamn.models import Finding
+from seven_tech_amamn.monitor import run_passive_monitor
 from seven_tech_amamn.notifications import build_webhook_payload
 from seven_tech_amamn.onboarding import init_project, run_doctor
 from seven_tech_amamn.pr_comment import render_pr_comment
 from seven_tech_amamn.precommit import install_precommit_hook, scan_staged_files
 from seven_tech_amamn.reporting import build_summary, export_html, export_sarif, export_svg_badge
-from seven_tech_amamn.sbom import export_sbom
+from seven_tech_amamn.sbom import diff_sboms, export_sbom
 from seven_tech_amamn.scanners.custom_rules import _is_safe_regex
 from seven_tech_amamn.scanners.http_auditor import _SafeRedirectHandler, validate_http_url, validate_local_url
 from seven_tech_amamn.scanners.sast_scanner import scan_source_content
@@ -538,6 +540,81 @@ class SevenTechAmamnTestSuite(unittest.TestCase):
             _save_cache_atomic(cache_file, {"GHSA-test": {"id": "GHSA-test"}})
             self.assertTrue(cache_file.exists())
             self.assertEqual(cache_file.stat().st_mode & 0o777, 0o600)
+
+    def test_v30_coordinator_cache_suppressions_sbom_diff_and_monitor(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            proj = root / "app"
+            proj.mkdir()
+            (proj / "bad.php").write_text("<?php eval($x);\n", encoding="utf-8")
+            cache_dir = str(root / "cache")
+
+            # 1. Run 1 populates per-file SAST cache; Run 2 hits cache
+            r1 = coordinator_scan(
+                ScanRequest(project_path=str(proj), offline=True, skip_git=True, jobs=2, cache_dir=cache_dir)
+            )
+            self.assertEqual(r1.metrics["cache_misses"], 1)
+            self.assertEqual(r1.metrics["cache_hits"], 0)
+            self.assertTrue(any(f.check == "dangerous-eval" for f in r1.findings))
+
+            r2 = coordinator_scan(
+                ScanRequest(project_path=str(proj), offline=True, skip_git=True, jobs=2, cache_dir=cache_dir)
+            )
+            self.assertEqual(r2.metrics["cache_hits"], 1)
+            self.assertEqual(r2.metrics["cache_misses"], 0)
+            self.assertEqual([f.check for f in r1.findings], [f.check for f in r2.findings])
+
+            # 2. Governed suppressions: expired suppression triggers strict_failed + policy warning
+            sup_file = root / "suppressions.json"
+            sup_file.write_text(
+                json.dumps(
+                    {
+                        "suppressions": [
+                            {
+                                "check": "dangerous-eval",
+                                "location": "bad.php",
+                                "reason": "Legacy parser",
+                                "owner": "sec-team",
+                                "issue": "SEC-101",
+                                "expires": "2020-01-01",
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            r3 = coordinator_scan(
+                ScanRequest(
+                    project_path=str(proj),
+                    offline=True,
+                    skip_git=True,
+                    strict=True,
+                    cache_dir=cache_dir,
+                    suppressions_path=str(sup_file),
+                )
+            )
+            self.assertTrue(r3.strict_failed)
+            self.assertTrue(any(f.check == "expired-suppression" for f in r3.findings))
+
+            # 3. SBOM diff detects added, removed, and changed versions
+            old_sbom = root / "old.cdx.json"
+            new_sbom = root / "new.cdx.json"
+            old_sbom.write_text(
+                json.dumps({"components": [{"name": "a", "version": "1.0"}, {"name": "b", "version": "2.0"}]}),
+                encoding="utf-8",
+            )
+            new_sbom.write_text(
+                json.dumps({"components": [{"name": "a", "version": "1.1"}, {"name": "c", "version": "3.0"}]}),
+                encoding="utf-8",
+            )
+            diff = diff_sboms(str(old_sbom), str(new_sbom))
+            self.assertEqual(diff["added_count"], 1)
+            self.assertEqual(diff["removed_count"], 1)
+            self.assertEqual(diff["changed_count"], 1)
+
+            # 4. Passive monitor strictly enforces allowlist
+            with self.assertRaises(ValueError):
+                run_passive_monitor(["https://unlisted.example.com"], {"allowed.example.com"})
 
 
 if __name__ == "__main__":

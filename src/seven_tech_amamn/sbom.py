@@ -63,3 +63,38 @@ def export_sbom(project_path: str, output_path: str) -> Dict[str, Any]:
     sbom = generate_cyclonedx_sbom(project_path)
     Path(output_path).write_text(json.dumps(sbom, ensure_ascii=False, indent=2), encoding="utf-8")
     return sbom
+
+
+def diff_sboms(old_sbom_path: str, new_sbom_path: str) -> Dict[str, Any]:
+    """Compares two CycloneDX SBOM JSON files and returns added, removed, and changed libraries."""
+    old_doc = json.loads(Path(old_sbom_path).read_text(encoding="utf-8"))
+    new_doc = json.loads(Path(new_sbom_path).read_text(encoding="utf-8"))
+
+    old_map = {
+        str(c.get("name")): str(c.get("version") or "")
+        for c in (old_doc.get("components") or [])
+        if c.get("name")
+    }
+    new_map = {
+        str(c.get("name")): str(c.get("version") or "")
+        for c in (new_doc.get("components") or [])
+        if c.get("name")
+    }
+
+    added = [{"name": k, "version": new_map[k]} for k in sorted(set(new_map) - set(old_map))]
+    removed = [{"name": k, "version": old_map[k]} for k in sorted(set(old_map) - set(new_map))]
+    changed = [
+        {"name": k, "from": old_map[k], "to": new_map[k]}
+        for k in sorted(set(old_map) & set(new_map))
+        if old_map[k] != new_map[k]
+    ]
+    return {
+        "old_total": len(old_map),
+        "new_total": len(new_map),
+        "added_count": len(added),
+        "removed_count": len(removed),
+        "changed_count": len(changed),
+        "added": added,
+        "removed": removed,
+        "changed": changed,
+    }

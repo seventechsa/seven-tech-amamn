@@ -86,6 +86,7 @@ def build_summary(
             "infra": module_counts.get("infra", 0),
             "openapi": module_counts.get("openapi", 0),
             "prod": module_counts.get("prod", 0),
+            "policy": module_counts.get("policy", 0),
             "custom": module_counts.get("custom", 0),
         },
         "findings": [f.to_dict() for f in findings],

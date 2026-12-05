@@ -3,7 +3,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-teal.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![Dependencies: Zero](https://img.shields.io/badge/Dependencies-Zero%20External-brightgreen.svg)](#installation)
-[![Version](https://img.shields.io/badge/Version-2.8.0-informational.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-3.0.0-informational.svg)](CHANGELOG.md)
 
 **Seven Tech Amamn** is a free, open-source, **privacy-first pre-release defensive security auditor** for web developers, security students, and engineering teams.
 
@@ -121,6 +121,15 @@ seven-tech-amamn scan --path . --badge-out security-badge.svg
 
 # Install fast Git Pre-Commit Security Guard (blocks secrets/High issues before commit)
 seven-tech-amamn install-hook --path .
+
+# Incremental Release Gate scan (only changed files vs origin/main, strict mode)
+seven-tech-amamn scan --path . --changed origin/main --jobs 4 --strict --suppressions .amamn-suppressions.json
+
+# Compare two CycloneDX SBOMs between releases
+seven-tech-amamn sbom-diff old.cdx.json new.cdx.json
+
+# Post-Deploy Passive Monitor (strict allowlist, zero crawling/exploitation)
+seven-tech-amamn monitor --url https://app.example.com --allowlist app.example.com --fail-on High
 
 # Run built-in accuracy benchmark (Precision / Recall / F1-Score)
 seven-tech-amamn benchmark

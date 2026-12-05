@@ -9,8 +9,10 @@ from .asvs_checklist import evaluate_asvs_checklist
 from .autofix import apply_proposals, generate_autofix_proposals
 from .baseline import filter_against_baseline, save_baseline
 from .benchmark import run_benchmark
-from .engine import run_all_scanners, run_audit_with_telemetry
+from .coordinator import ScanRequest, scan as run_coordinator_scan
+from .engine import run_all_scanners
 from .history_store import HistoryStore
+from .monitor import run_passive_monitor
 from .notifications import send_webhook_notification
 from .onboarding import init_project, run_doctor
 from .pr_comment import export_pr_comment
@@ -23,7 +25,7 @@ from .reporting import (
     export_svg_badge,
     format_console_summary,
 )
-from .sbom import export_sbom, generate_cyclonedx_sbom
+from .sbom import diff_sboms, export_sbom, generate_cyclonedx_sbom
 from .web_ui import run_web_ui
 
 
@@ -53,6 +55,11 @@ def build_parser() -> argparse.ArgumentParser:
     scan_p.add_argument("--format", choices=["text", "json"], default="text", help="صيغة المخرجات في الطرفية")
     scan_p.add_argument("--offline", action="store_true", help="تخطي الاستعلام عن OSV.dev")
     scan_p.add_argument("--strict-sca", action="store_true", help="إفشال فحص SCA (بخطورة High) إذا تعذر الوصول إلى OSV.dev")
+    scan_p.add_argument("--strict", action="store_true", help="بوابة إصدار صارمة: إفشال الفحص عند أي خطأ كاشف أو تعذر OSV أو استثناء منتهي")
+    scan_p.add_argument("--changed", dest="changed_ref", help="فحص تزايدي للملفات المتغيرة مقابل مرجع Git (مثل origin/main)")
+    scan_p.add_argument("--jobs", type=int, default=4, help="عدد الخيوط المتوازية المحدودة (1-8، الافتراضي: 4)")
+    scan_p.add_argument("--no-cache", action="store_true", help="تعطيل كاش SAST المحلي لكل ملف")
+    scan_p.add_argument("--suppressions", help="مسار ملف الاستثناءات المحكومة (.amamn-suppressions.json)")
     scan_p.add_argument("--skip-git", action="store_true", help="تخطي فحص سجل Git التاريخي")
     scan_p.add_argument("--baseline", help="مسار ملف خط الأساس لعرض المشكلات الجديدة فقط")
     scan_p.add_argument("--save-baseline", help="حفظ النتائج الحالية كملف خط أساس")
@@ -118,10 +125,21 @@ def build_parser() -> argparse.ArgumentParser:
     doc_p = subparsers.add_parser("doctor", help="فحص جاهزية البيئة والاتصال بـ OSV وقاعدة SQLite ودقة Benchmark")
     doc_p.add_argument("--offline", action="store_true", help="تخطي فحص الاتصال بـ OSV.dev")
 
-    # sbom subcommand
+    # sbom & sbom-diff subcommands
     sbom_p = subparsers.add_parser("sbom", help="توليد قائمة مكونات البرمجيات القياسية CycloneDX 1.5 SBOM")
     sbom_p.add_argument("--path", default=".", help="مسار مجلد المشروع")
     sbom_p.add_argument("--out", help="مسار حفظ ملف SBOM (مثل sbom.cdx.json)")
+
+    sdiff_p = subparsers.add_parser("sbom-diff", help="مقارنة ملفي CycloneDX SBOM بين إصدارين (Added/Removed/Changed)")
+    sdiff_p.add_argument("old_sbom", help="مسار ملف SBOM للإصدار السابق")
+    sdiff_p.add_argument("new_sbom", help="مسار ملف SBOM للإصدار الجديد")
+
+    # monitor subcommand (Post-Deploy Passive Monitor)
+    mon_p = subparsers.add_parser("monitor", help="مراقبة دفاعية سلبية بعد النشر (HTTP/TLS/CSP/CORS) ضمن allowlist صريح")
+    mon_p.add_argument("--url", action="append", required=True, help="رابط للمراقبة (يمكن تكراره)")
+    mon_p.add_argument("--allowlist", required=True, help="قائمة النطاقات المصرح بمراقبتها مفصولة بفاصلة")
+    mon_p.add_argument("--webhook-url", help="رابط Slack/Discord/Webhook لإرسال ملخص المراقبة (metadata فقط)")
+    mon_p.add_argument("--fail-on", choices=["Critical", "High", "Medium", "Low"])
 
     # install-hook & pre-commit subcommands
     hook_p = subparsers.add_parser("install-hook", help="تثبيت حارس Git Pre-Commit Hook لفحص الملفات المجهّزة تلقائياً")
@@ -156,6 +174,27 @@ def main(argv=None) -> None:
             print(f"تم توليد ملف CycloneDX 1.5 SBOM ({len(sbom['components'])} مكتبة) في: {args.out}")
         else:
             print(json.dumps(generate_cyclonedx_sbom(args.path), ensure_ascii=False, indent=2))
+        sys.exit(0)
+
+    if args.command == "sbom-diff":
+        print(json.dumps(diff_sboms(args.old_sbom, args.new_sbom), ensure_ascii=False, indent=2))
+        sys.exit(0)
+
+    if args.command == "monitor":
+        allow = {h.strip() for h in args.allowlist.split(",") if h.strip()}
+        try:
+            summary = run_passive_monitor(args.url, allow)
+        except Exception as exc:
+            print(f"خطأ: {exc}", file=sys.stderr)
+            sys.exit(1)
+        if args.webhook_url:
+            send_webhook_notification(args.webhook_url, summary, project_name="Post-Deploy Monitor")
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
+        if args.fail_on:
+            from .models import Finding as _F
+            f_objs = [_F(**f) for f in summary["findings"]]
+            if exceeds_fail_threshold(f_objs, args.fail_on):
+                sys.exit(2)
         sys.exit(0)
 
     if args.command == "install-hook":
@@ -230,14 +269,23 @@ def main(argv=None) -> None:
             sys.exit(1)
 
         try:
-            findings, telemetry = run_audit_with_telemetry(
-                target_url=args.url,
-                project_path=args.path,
-                offline=args.offline,
-                skip_git=args.skip_git,
-                profile=args.profile,
-                strict_sca=args.strict_sca,
+            scan_res = run_coordinator_scan(
+                ScanRequest(
+                    project_path=args.path,
+                    target_url=args.url,
+                    profile=args.profile,
+                    offline=args.offline,
+                    skip_git=args.skip_git,
+                    strict_sca=args.strict_sca,
+                    strict=args.strict,
+                    changed_ref=args.changed_ref,
+                    jobs=args.jobs,
+                    use_cache=not args.no_cache,
+                    suppressions_path=args.suppressions,
+                )
             )
+            findings = scan_res.findings
+            telemetry = scan_res.telemetry
         except Exception as exc:
             print(f"خطأ: {exc}", file=sys.stderr)
             sys.exit(1)
@@ -245,9 +293,10 @@ def main(argv=None) -> None:
         if args.save_baseline:
             save_baseline(findings, args.save_baseline)
 
-        suppressed = 0
+        suppressed = scan_res.suppressed_count
         if args.baseline:
-            findings, suppressed = filter_against_baseline(findings, args.baseline)
+            findings, base_sup = filter_against_baseline(findings, args.baseline)
+            suppressed += base_sup
 
         summary = build_summary(
             args.url,
@@ -256,6 +305,7 @@ def main(argv=None) -> None:
             suppressed,
             scanner_telemetry=[t.to_telemetry_dict() for t in telemetry],
         )
+        summary["metrics"] = scan_res.metrics
 
         if args.record_history:
             HistoryStore(db_path=args.db_path).record_scan(summary)
@@ -296,7 +346,7 @@ def main(argv=None) -> None:
         else:
             print(format_console_summary(summary, lang=args.lang))
 
-        if exceeds_fail_threshold(findings, args.fail_on):
+        if scan_res.strict_failed or exceeds_fail_threshold(findings, args.fail_on):
             sys.exit(2)
 
 

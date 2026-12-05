@@ -1,5 +1,11 @@
 # Changelog
 
+## v3.0.0 (2026-12-05) — Release Gate & Passive Monitor Platform
+- **Unified `ScanCoordinator` Facade:** Introduced `scan(ScanRequest) -> ScanResult` with deterministic finding ordering, bounded `--jobs` parallelism, per-file SHA-256 SAST caching in `XDG_CACHE_HOME`, and execution metrics (`cache_hits`, `cache_misses`, `files_scanned`).
+- **Incremental Git Scans (`--changed <ref>`):** Scans only changed files and automatically falls back to full scan when lockfiles, Dockerfiles, OpenAPI specs, or `.amamn.yml` change.
+- **Governed Suppressions (`--suppressions`):** Enforces `reason`, `owner`, `issue`, and `expires` dates; expired suppressions fail `--strict` release gates.
+- **SBOM Diff & Post-Deploy Monitor:** Added `sbom-diff` to track dependency drift across releases and `monitor --allowlist` for passive post-deploy HTTP/TLS/CSP/CORS monitoring.
+
 ## v2.8.0 (2026-12-05) — Scanner Orchestration & Multi-Ecosystem SCA
 - **Unified `ScanContext` & Telemetry:** Added single-walk `ScanContext` with symlink skipping and lazy file caching, plus fault-isolated `ScannerResult` telemetry (`status`, `duration_ms`, `error`) in `engine.py` and JSON reports.
 - **Expanded SCA (`tomllib` + 9 Manifests + Monorepos):** Added stdlib `tomllib` parsing for `pyproject.toml`, `poetry.lock`, and `uv.lock`, plus parsers for `Pipfile.lock`, `yarn.lock`, `pnpm-lock.yaml`, and monorepo workspaces (`apps/*`, `packages/*`, `services/*`, `Modules/*`).
