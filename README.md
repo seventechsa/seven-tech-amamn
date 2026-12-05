@@ -3,11 +3,21 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-teal.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![Dependencies: Zero](https://img.shields.io/badge/Dependencies-Zero%20External-brightgreen.svg)](#installation)
-[![Version](https://img.shields.io/badge/Version-3.0.0-informational.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-3.1.0-informational.svg)](CHANGELOG.md)
 
 **Seven Tech Amamn** is a free, open-source, **privacy-first pre-release defensive security auditor** for web developers, security students, and engineering teams.
 
 It runs **100% locally** using Python's standard library (zero external dependencies) — your source code never leaves your machine — and produces actionable reports in **HTML/PDF (Arabic & English)**, **SARIF 2.1.0**, **JSON**, and **GitHub Pull Request Markdown**.
+
+---
+
+## 🎯 Support Matrix (Declared Scope)
+
+| Tier | Ecosystems & Technologies | Coverage |
+| :--- | :--- | :--- |
+| **Tier 1 (Deep)** | **Laravel / PHP**, **Python (AST / Django / FastAPI)**, **Node.js (Express / Next.js)**, **WordPress** | SAST, Taint (intra & cross-file), AuthZ Matrix & Test Generator, Framework Rules, Blade/HTML CSRF & SRI, 9 SCA Lockfiles |
+| **Tier 1 (IaC & API)** | **Docker / Compose**, **Kubernetes**, **Terraform**, **GitHub Actions**, **OpenAPI / Swagger**, **Apache / Nginx** | Hardening, Least-Privilege, Encryption, Script Injection, Auth Schemes |
+| **Tier 1 (Post-Deploy)** | **Passive HTTP/TLS Monitor** | Strict `--allowlist`, Security Headers, TLS Expiry, `security.txt`, SBOM CVE Drift (`sbom-audit` / `sbom-diff`) |
 
 ---
 

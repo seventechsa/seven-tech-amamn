@@ -616,6 +616,53 @@ class SevenTechAmamnTestSuite(unittest.TestCase):
             with self.assertRaises(ValueError):
                 run_passive_monitor(["https://unlisted.example.com"], {"allowed.example.com"})
 
+    def test_v31_iac_k8s_terraform_gha_entropy_and_backup(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / ".github" / "workflows").mkdir(parents=True)
+            (root / "deploy").mkdir()
+
+            # 1. Kubernetes manifest
+            (root / "deploy" / "pod.yaml").write_text(
+                "apiVersion: v1\nkind: Pod\nspec:\n  hostNetwork: true\n  containers:\n"
+                "    - name: app\n      securityContext:\n        privileged: true\n        runAsUser: 0\n",
+                encoding="utf-8",
+            )
+            # 2. Terraform file
+            (root / "deploy" / "db.tf").write_text(
+                'resource "aws_db_instance" "main" {\n  publicly_accessible = true\n  storage_encrypted = false\n}\n',
+                encoding="utf-8",
+            )
+            # 3. GitHub Actions workflow
+            (root / ".github" / "workflows" / "bad.yml").write_text(
+                "permissions: write-all\njobs:\n  t:\n    steps:\n      - run: echo ${{ github.event.pull_request.title }}\n",
+                encoding="utf-8",
+            )
+            # 4. High-entropy secret in JS (constructed dynamically in test to avoid static self-scan)
+            high_ent = "aB9xK2mP7qR4vT8wY1zN5cF3hJ6dL0sG"
+            (root / "client.js").write_text(f"const my_custom_token = '{high_ent}';\n", encoding="utf-8")
+
+            res = coordinator_scan(
+                ScanRequest(project_path=str(root), offline=True, skip_git=True, use_cache=False)
+            )
+            checks = {f.check for f in res.findings}
+            self.assertIn("k8s-privileged-container", checks)
+            self.assertIn("k8s-host-network", checks)
+            self.assertIn("k8s-run-as-root", checks)
+            self.assertIn("tf-publicly-accessible-db", checks)
+            self.assertIn("tf-encryption-disabled", checks)
+            self.assertIn("gha-permissions-write-all", checks)
+            self.assertIn("gha-script-injection", checks)
+            self.assertIn("high-entropy-secret", checks)
+
+            # 5. Auto-Fix --backup creates .amamn.bak safely
+            (root / ".env.production").write_text("APP_DEBUG=true\n", encoding="utf-8")
+            props = generate_autofix_proposals(str(root), [])
+            applied = apply_proposals(props, project_path=str(root), backup=True)
+            self.assertEqual(applied, 1)
+            self.assertTrue((root / ".env.production.amamn.bak").exists())
+            self.assertIn("APP_DEBUG=false", (root / ".env.production").read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()

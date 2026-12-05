@@ -338,6 +338,42 @@ EN_CHECK_MESSAGES: Dict[str, Tuple[str, str]] = {
         "$wpdb query uses a variable without $wpdb->prepare().",
         "Always wrap queries with $wpdb->prepare().",
     ),
+    "high-entropy-secret": (
+        "High-entropy secret literal detected in source code (value redacted).",
+        "Move secret to environment variables and rotate the credential immediately.",
+    ),
+    "k8s-privileged-container": (
+        "Kubernetes container runs with privileged: true.",
+        "Set securityContext.privileged: false and allowPrivilegeEscalation: false.",
+    ),
+    "k8s-host-network": (
+        "Kubernetes pod uses hostNetwork: true.",
+        "Remove hostNetwork: true unless strictly required.",
+    ),
+    "k8s-run-as-root": (
+        "Kubernetes container runs as root (runAsUser: 0).",
+        "Set runAsNonRoot: true and a non-zero UID.",
+    ),
+    "gha-permissions-write-all": (
+        "GitHub Actions workflow grants permissions: write-all.",
+        "Use least-privilege permissions (e.g. contents: read).",
+    ),
+    "gha-script-injection": (
+        "Potential GitHub Actions script injection from untrusted event context.",
+        "Pass event fields via env: variables instead of direct ${{ ... }} interpolation in run.",
+    ),
+    "tf-publicly-accessible-db": (
+        "Terraform database resource has publicly_accessible = true.",
+        "Set publicly_accessible = false and place the resource in a private subnet.",
+    ),
+    "tf-encryption-disabled": (
+        "Terraform resource has encryption at rest disabled.",
+        "Enable encrypted = true / storage_encrypted = true.",
+    ),
+    "expired-suppression": (
+        "A governed suppression entry has expired.",
+        "Remediate the underlying finding or renew the suppression with a documented review.",
+    ),
 }
 
 

@@ -25,7 +25,7 @@ from .reporting import (
     export_svg_badge,
     format_console_summary,
 )
-from .sbom import diff_sboms, export_sbom, generate_cyclonedx_sbom
+from .sbom import audit_sbom_file, diff_sboms, export_sbom, generate_cyclonedx_sbom
 from .web_ui import run_web_ui
 
 
@@ -82,6 +82,7 @@ def build_parser() -> argparse.ArgumentParser:
     fix_p = subparsers.add_parser("fix", help="معاينة أو تطبيق إصلاحات دفاعية آمنة تلقائياً (.htaccess / .gitignore / @csrf)")
     fix_p.add_argument("--path", required=True, help="مسار مجلد المشروع المحلي")
     fix_p.add_argument("--apply", action="store_true", help="تطبيق التعديلات المقترحة فعلياً (افتراضياً معاينة Diff فقط)")
+    fix_p.add_argument("--backup", action="store_true", help="إنشاء نسخة احتياطية .amamn.bak قبل التعديل")
 
     # matrix subcommand
     mat_p = subparsers.add_parser("matrix", help="استخراج مصفوفة الصلاحيات والمسارات (Access Control Matrix) لمشروع Laravel")
@@ -134,6 +135,11 @@ def build_parser() -> argparse.ArgumentParser:
     sdiff_p.add_argument("old_sbom", help="مسار ملف SBOM للإصدار السابق")
     sdiff_p.add_argument("new_sbom", help="مسار ملف SBOM للإصدار الجديد")
 
+    saudit_p = subparsers.add_parser("sbom-audit", help="فحص ملف CycloneDX SBOM سابق مقابل OSV.dev لاكتشاف CVEs الجديدة")
+    saudit_p.add_argument("sbom_file", help="مسار ملف SBOM (مثل sbom.cdx.json)")
+    saudit_p.add_argument("--offline", action="store_true")
+    saudit_p.add_argument("--fail-on", choices=["Critical", "High", "Medium", "Low"])
+
     # monitor subcommand (Post-Deploy Passive Monitor)
     mon_p = subparsers.add_parser("monitor", help="مراقبة دفاعية سلبية بعد النشر (HTTP/TLS/CSP/CORS) ضمن allowlist صريح")
     mon_p.add_argument("--url", action="append", required=True, help="رابط للمراقبة (يمكن تكراره)")
@@ -178,6 +184,14 @@ def main(argv=None) -> None:
 
     if args.command == "sbom-diff":
         print(json.dumps(diff_sboms(args.old_sbom, args.new_sbom), ensure_ascii=False, indent=2))
+        sys.exit(0)
+
+    if args.command == "sbom-audit":
+        f_list = audit_sbom_file(args.sbom_file, offline=args.offline)
+        summary = build_summary(None, args.sbom_file, f_list)
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
+        if exceeds_fail_threshold(f_list, args.fail_on):
+            sys.exit(2)
         sys.exit(0)
 
     if args.command == "monitor":
@@ -257,7 +271,7 @@ def main(argv=None) -> None:
             print(f"\n=== [{p.rule}] {p.description} ===")
             print(p.diff)
         if args.apply:
-            count = apply_proposals(proposals, project_path=args.path)
+            count = apply_proposals(proposals, project_path=args.path, backup=args.backup)
             print(f"\nتم تطبيق {count} إصلاحات آمنة بنجاح.")
         else:
             print("\n(وضع المعاينة فقط — أضف --apply لتطبيق هذه التعديلات فعلياً).")

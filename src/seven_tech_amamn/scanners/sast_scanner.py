@@ -1,6 +1,8 @@
 import ast
+import math
 import os
 import re
+from collections import Counter
 from pathlib import Path
 from typing import List, Pattern, Set, Tuple
 
@@ -136,6 +138,19 @@ SAST_RULES: List[Tuple[str, str, str, str, Set[str], Pattern[str], str, str]] = 
         "أبقِ التحقق من الشهادات مفعّلاً دائماً لمنع هجمات الوسيط (MITM).",
     ),
 ]
+
+
+ENTROPY_ASSIGN_RE = re.compile(
+    r"(?i)\b([a-zA-Z_]*(?:token|secret|key|credential|auth)[a-zA-Z0-9_]*)\s*[:=]\s*['\"]([A-Za-z0-9_\-/+=]{24,})['\"]"
+)
+
+
+def _shannon_entropy(s: str) -> float:
+    if not s:
+        return 0.0
+    counts = Counter(s)
+    n = len(s)
+    return -sum((c / n) * math.log2(c / n) for c in counts.values())
 
 
 def _is_suppressed(line: str, prev_line: str, check_id: str) -> bool:
@@ -341,6 +356,27 @@ def scan_source_content(content: str, rel_path: str) -> List[Finding]:
                     line=line_no,
                 )
             )
+
+        # High-entropy secret detector (redacts secret value; never prints it)
+        ent_m = ENTROPY_ASSIGN_RE.search(line)
+        if ent_m and not _is_suppressed(line, prev_line, "high-entropy-secret"):
+            var_name, literal_val = ent_m.group(1), ent_m.group(2)
+            if _shannon_entropy(literal_val) >= 4.2 and not any(
+                f.line == line_no and f.check == "hardcoded-secret" for f in findings
+            ):
+                findings.append(
+                    Finding(
+                        module="sast",
+                        check="high-entropy-secret",
+                        severity="Critical",
+                        cwe="CWE-798",
+                        owasp="A07:2021-Identification and Authentication Failures",
+                        message=f"قيمة عالية العشوائية (High-Entropy) مكتوبة مباشرة في '{var_name}' (تم حجب القيمة للأمان).",
+                        recommendation="انقل المفتاح السري إلى متغيرات البيئة وقم بتدويره (Rotate) فوراً.",
+                        location=rel_path,
+                        line=line_no,
+                    )
+                )
     return findings
 
 

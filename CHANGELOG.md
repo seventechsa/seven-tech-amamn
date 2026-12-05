@@ -1,5 +1,11 @@
 # Changelog
 
+## v3.1.0 (2026-12-05) — IaC Expansion, High-Entropy Secrets & SBOM CVE Audit
+- **Expanded IaC Auditing:** Added defensive checks for **Kubernetes** (`privileged`, `hostNetwork`, `runAsUser: 0`), **Terraform** (`publicly_accessible`, `encrypted = false`), and **GitHub Actions** (`permissions: write-all`, script injection).
+- **Shannon Entropy Secret Detection:** Detects high-entropy secret literals in source code without printing secret values.
+- **SBOM CVE Monitoring & Safe Backups:** Added `sbom-audit` to check previously released CycloneDX SBOMs against OSV.dev for new CVEs, plus `--backup` (`.amamn.bak`) on `fix --apply`.
+- **Support Matrix:** Documented explicit Tier-1 stack & IaC support matrix in `README.md`.
+
 ## v3.0.0 (2026-12-05) — Release Gate & Passive Monitor Platform
 - **Unified `ScanCoordinator` Facade:** Introduced `scan(ScanRequest) -> ScanResult` with deterministic finding ordering, bounded `--jobs` parallelism, per-file SHA-256 SAST caching in `XDG_CACHE_HOME`, and execution metrics (`cache_hits`, `cache_misses`, `files_scanned`).
 - **Incremental Git Scans (`--changed <ref>`):** Scans only changed files and automatically falls back to full scan when lockfiles, Dockerfiles, OpenAPI specs, or `.amamn.yml` change.

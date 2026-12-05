@@ -194,7 +194,11 @@ def generate_autofix_proposals(project_path: str, findings: List[Finding]) -> Li
     return proposals
 
 
-def apply_proposals(proposals: List[PatchProposal], project_path: str | None = None) -> int:
+def apply_proposals(
+    proposals: List[PatchProposal],
+    project_path: str | None = None,
+    backup: bool = False,
+) -> int:
     applied = 0
     root = Path(project_path).resolve() if project_path else None
     o_nofollow = getattr(os, "O_NOFOLLOW", 0)
@@ -206,6 +210,12 @@ def apply_proposals(proposals: List[PatchProposal], project_path: str | None = N
             raise ValueError(f"مرفوض أمنياً: لا يُسمح بالكتابة على رابط رمزي (symlink): {target}")
         if root is not None and not _is_safe_project_file(root, target):
             raise ValueError(f"مرفوض أمنياً: المسار خارج جذر المشروع أو يحتوي على رابط رمزي: {target}")
+        if backup and target.exists():
+            bak = target.with_name(target.name + ".amamn.bak")
+            if not bak.is_symlink():
+                bfd = os.open(str(bak), flags, 0o600)
+                with os.fdopen(bfd, "w", encoding="utf-8") as bfh:
+                    bfh.write(target.read_text(encoding="utf-8", errors="ignore"))
         # Kernel-enforced O_NOFOLLOW prevents TOCTOU symlink swaps between check and write
         try:
             fd = os.open(str(target), flags, 0o644)

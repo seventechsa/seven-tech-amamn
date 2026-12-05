@@ -1,11 +1,14 @@
 import json
+import urllib.error
+import urllib.request
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List
 
 from . import __version__
-from .scanners.sca_scanner import collect_dependencies
+from .models import Finding
+from .scanners.sca_scanner import OSV_BATCH_URL, collect_dependencies
 
 ECOSYSTEM_PURL_TYPE = {
     "Packagist": "composer",
@@ -98,3 +101,86 @@ def diff_sboms(old_sbom_path: str, new_sbom_path: str) -> Dict[str, Any]:
         "removed": removed,
         "changed": changed,
     }
+
+
+PURL_TO_ECOSYSTEM = {
+    "composer": "Packagist",
+    "npm": "npm",
+    "pypi": "PyPI",
+}
+
+
+def audit_sbom_file(sbom_path: str, offline: bool = False, timeout: int = 10) -> List[Finding]:
+    """Audits a previously exported CycloneDX SBOM against OSV.dev to detect newly disclosed CVEs."""
+    doc = json.loads(Path(sbom_path).read_text(encoding="utf-8"))
+    components = doc.get("components") or []
+    queries = []
+    meta_list = []
+
+    for comp in components:
+        name = comp.get("name")
+        version = comp.get("version")
+        if not name or not version:
+            continue
+        eco = None
+        for prop in comp.get("properties") or []:
+            if prop.get("name") == "amamn:ecosystem":
+                eco = prop.get("value")
+                break
+        if not eco:
+            purl = str(comp.get("purl") or "")
+            if purl.startswith("pkg:"):
+                ptype = purl.split(":", 1)[1].split("/", 1)[0].lower()
+                eco = PURL_TO_ECOSYSTEM.get(ptype)
+        if eco:
+            queries.append({"package": {"ecosystem": eco, "name": name}, "version": version})
+            meta_list.append((eco, name, version))
+
+    if not queries or offline:
+        return []
+
+    findings: List[Finding] = []
+    for idx in range(0, len(queries), 100):
+        chunk_q = queries[idx : idx + 100]
+        chunk_m = meta_list[idx : idx + 100]
+        req = urllib.request.Request(
+            OSV_BATCH_URL,
+            data=json.dumps({"queries": chunk_q}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "User-Agent": f"SevenTechAmamn/{__version__}"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as err:
+            findings.append(
+                Finding(
+                    module="sca",
+                    check="sca-osv-unavailable",
+                    severity="High",
+                    cwe="CWE-1104",
+                    owasp="A06:2021-Vulnerable and Outdated Components",
+                    message=f"تعذر فحص ملف SBOM عبر OSV.dev: {err}",
+                    recommendation="تأكد من اتصال الإنترنت وأعد تشغيل sbom-audit.",
+                    location=sbom_path,
+                )
+            )
+            return findings
+
+        for (eco, name, ver), res in zip(chunk_m, body.get("results") or []):
+            vulns = res.get("vulns") or []
+            if vulns:
+                ids = ", ".join(v.get("id", "UNKNOWN") for v in vulns[:5])
+                findings.append(
+                    Finding(
+                        module="sca",
+                        check=f"vulnerable-dependency:{name}",
+                        severity="High",
+                        cwe="CWE-1104",
+                        owasp="A06:2021-Vulnerable and Outdated Components",
+                        message=f"ثغرة جديدة مرصودة في SBOM للمكتبة {name} ({eco} {ver}): {ids}",
+                        recommendation=f"قم بترقية {name} وإعادة بناء الإصدار وتحديث SBOM.",
+                        location=sbom_path,
+                    )
+                )
+    return findings
