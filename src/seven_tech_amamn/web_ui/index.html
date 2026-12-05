@@ -735,7 +735,7 @@
     document.getElementById("btnAsvs").addEventListener("click", async () => {
       showError("");
       try {
-        const res = await fetch("/api/asvs");
+        const res = await fetch(`/api/asvs?lang=${uiLang}`);
         const data = await res.json();
         document.getElementById("asvsPanel").classList.remove("hidden");
         const body = document.getElementById("asvsBody");
@@ -941,6 +941,19 @@
         const key = el.getAttribute("data-i18n");
         if (t[key]) el.textContent = t[key];
       });
+      if (allFindings.length) {
+        fetch(`/api/findings?lang=${uiLang}`).then((r) => r.json()).then((d) => {
+          if (d.findings) {
+            allFindings = d.findings;
+            const allBtn = document.querySelector('#moduleChips .chip[data-mod="ALL"]');
+            if (allBtn) allBtn.textContent = `${t.allChip} (${allFindings.length})`;
+            renderTable();
+          }
+        }).catch(() => {});
+      }
+      if (!document.getElementById("asvsPanel").classList.contains("hidden")) {
+        document.getElementById("btnAsvs").click();
+      }
     });
   </script>
 </body>

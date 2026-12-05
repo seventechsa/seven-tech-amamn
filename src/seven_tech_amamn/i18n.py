@@ -150,6 +150,194 @@ EN_CHECK_MESSAGES: Dict[str, Tuple[str, str]] = {
         "Cross-file taint flow: user input passed into a sink method in another file.",
         "Sanitize input before calling the method or use parameterized queries / allowlists.",
     ),
+    "server": (
+        "HTTP 'Server' header discloses web server technology/version.",
+        "Hide or minimize the 'Server' banner in your web server configuration.",
+    ),
+    "x-powered-by": (
+        "HTTP 'X-Powered-By' header discloses backend framework/runtime version.",
+        "Disable 'X-Powered-By' (e.g. expose_php = Off or app.disable('x-powered-by')).",
+    ),
+    "cors-wildcard-credentials": (
+        "Insecure CORS configuration: Access-Control-Allow-Origin: * with Allow-Credentials: true.",
+        "Explicitly list trusted origins instead of using wildcard '*'.",
+    ),
+    "py-dangerous-eval": (
+        "Use of eval()/exec() in Python (detected via AST).",
+        "Replace eval/exec with ast.literal_eval or json.loads.",
+    ),
+    "py-os-system": (
+        "Use of os.system() in Python (detected via AST).",
+        "Use subprocess.run with an argument list and shell=False.",
+    ),
+    "py-subprocess-shell-true": (
+        "Subprocess called with shell=True in Python (detected via AST).",
+        "Set shell=False and pass command arguments as a list.",
+    ),
+    "py-weak-hash": (
+        "Weak hash function (hashlib.md5/sha1) detected via AST.",
+        "Use SHA-256 for general hashing or Argon2/bcrypt for passwords.",
+    ),
+    "py-tls-verify-false": (
+        "TLS certificate verification disabled via verify=False (detected via AST).",
+        "Remove verify=False and keep TLS verification enabled.",
+    ),
+    "taint-sql-sink": (
+        "Tainted user input flows into a raw SQL sink without parameter bindings.",
+        "Use parameterized queries / bindings (e.g. whereRaw('col = ?', [$var])).",
+    ),
+    "taint-command-sink": (
+        "Tainted user input flows into an OS command execution sink.",
+        "Validate against an allowlist or escape arguments with escapeshellarg().",
+    ),
+    "taint-unserialize-sink": (
+        "Tainted user input flows into unserialize().",
+        "Replace unserialize() with json_decode().",
+    ),
+    "taint-file-sink": (
+        "Tainted user input flows into a file operation (Path Traversal / SSRF risk).",
+        "Sanitize with basename() or enforce an allowlist within a fixed directory.",
+    ),
+    "laravel-session-httponly-disabled": (
+        "Session cookie http_only is disabled in config/session.php.",
+        "Set 'http_only' => true in config/session.php.",
+    ),
+    "laravel-session-samesite-weak": (
+        "Weak or missing same_site attribute in config/session.php.",
+        "Set 'same_site' => 'lax' or 'strict' to mitigate CSRF.",
+    ),
+    "laravel-cors-wildcard-credentials": (
+        "CORS allows '*' with supports_credentials enabled in config/cors.php.",
+        "Specify explicit trusted origins in allowed_origins.",
+    ),
+    "laravel-api-no-explicit-throttle": (
+        "routes/api.php defines mutating routes without explicit throttle middleware.",
+        "Apply middleware('throttle:api') or custom rate limits.",
+    ),
+    "laravel-unprotected-admin-route": (
+        "Mutating admin route appears outside an auth middleware group.",
+        "Wrap admin routes inside Route::middleware(['auth', ...])->group(...).",
+    ),
+    "sca-offline-mode": (
+        "Local dependencies detected, but OSV.dev lookup was skipped (--offline).",
+        "Re-run without --offline to check dependencies against OSV.dev.",
+    ),
+    "sca-osv-unavailable": (
+        "Could not reach OSV.dev API to check dependencies.",
+        "Check internet connectivity or run local composer audit / npm audit.",
+    ),
+    "missing-gitignore": (
+        "Missing .gitignore file in project root.",
+        "Add a .gitignore excluding .env, logs, and backup files.",
+    ),
+    "env-not-gitignored": (
+        ".env is not excluded in .gitignore.",
+        "Add .env to .gitignore to prevent accidental secret leaks.",
+    ),
+    "weak-or-empty-env-secret": (
+        "Weak or empty password/secret configured in .env.",
+        "Generate strong random secrets for all production credentials.",
+    ),
+    "sensitive-file-present": (
+        "Sensitive backup or debug file present in repository/public directory.",
+        "Delete the file or move it outside the web root before deployment.",
+    ),
+    "docker-runs-as-root": (
+        "Dockerfile does not specify a non-root USER.",
+        "Create a non-root user and add a USER instruction before CMD/ENTRYPOINT.",
+    ),
+    "docker-latest-tag": (
+        "Dockerfile uses mutable ':latest' base image tag.",
+        "Pin an explicit version tag (e.g. php:8.3-fpm-alpine).",
+    ),
+    "compose-exposed-db-port": (
+        "Database/cache port exposed on all interfaces in docker-compose.",
+        "Bind to 127.0.0.1 only or remove external port mapping.",
+    ),
+    "compose-weak-db-password": (
+        "Weak hardcoded database password in docker-compose.",
+        "Inject secrets via environment variables (${DB_PASSWORD}).",
+    ),
+    "git-env-committed": (
+        ".env file was committed in Git history.",
+        "Purge .env from Git history (git filter-repo) and rotate all secrets.",
+    ),
+    "git-aws-access-key": (
+        "Potential AWS Access Key leaked in Git history (value redacted).",
+        "Revoke/rotate the AWS key immediately and clean Git history.",
+    ),
+    "git-github-token": (
+        "Potential GitHub token leaked in Git history (value redacted).",
+        "Revoke the token immediately and clean Git history.",
+    ),
+    "git-openai-or-api-key": (
+        "Potential API key (sk-...) leaked in Git history (value redacted).",
+        "Revoke/rotate the API key immediately and clean Git history.",
+    ),
+    "git-private-key": (
+        "Private cryptographic key leaked in Git history (value redacted).",
+        "Revoke/replace the private key immediately and purge Git history.",
+    ),
+    "git-hardcoded-db-or-app-secret": (
+        "Hardcoded secret committed in Git history (value redacted).",
+        "Rotate the secret immediately and scrub Git history.",
+    ),
+    "prod-php-display-errors-on": (
+        "display_errors = On in php.ini exposes internal errors in production.",
+        "Set display_errors = Off and log_errors = On.",
+    ),
+    "prod-php-expose-on": (
+        "expose_php = On in php.ini leaks PHP version in headers.",
+        "Set expose_php = Off.",
+    ),
+    "prod-nginx-legacy-tls": (
+        "Deprecated TLS/SSL protocol enabled in nginx.conf.",
+        "Restrict ssl_protocols to TLSv1.2 TLSv1.3.",
+    ),
+    "nextjs-public-secret-env": (
+        "Secret variable prefixed with NEXT_PUBLIC_ is exposed to browser bundles.",
+        "Remove NEXT_PUBLIC_ prefix and use the secret server-side only.",
+    ),
+    "nextjs-dangerously-allow-svg": (
+        "dangerouslyAllowSVG: true enabled in next.config.",
+        "Disable dangerouslyAllowSVG or enforce a strict CSP for next/image.",
+    ),
+    "express-missing-helmet": (
+        "Express app does not use helmet() security headers middleware.",
+        "Install helmet and add app.use(helmet()).",
+    ),
+    "express-reflected-xss": (
+        "User input passed directly to res.send() in Express (Reflected XSS risk).",
+        "Use res.json() or encode HTML output properly.",
+    ),
+    "django-debug-true": (
+        "DEBUG = True enabled in Django settings.py.",
+        "Load DEBUG from environment and keep False in production.",
+    ),
+    "django-allowed-hosts-wildcard": (
+        "ALLOWED_HOSTS = ['*'] in Django allows Host Header Injection.",
+        "Explicitly list trusted hostnames in ALLOWED_HOSTS.",
+    ),
+    "django-insecure-cookie-setting": (
+        "CSRF_COOKIE_SECURE or SESSION_COOKIE_SECURE is set to False in Django.",
+        "Set both to True in production.",
+    ),
+    "django-mark-safe-xss": (
+        "mark_safe() bypasses Django HTML auto-escaping.",
+        "Use format_html() or sanitize input before calling mark_safe().",
+    ),
+    "wordpress-wp-debug-true": (
+        "WP_DEBUG enabled in wp-config.php.",
+        "Set WP_DEBUG to false in production.",
+    ),
+    "wordpress-file-edit-allowed": (
+        "DISALLOW_FILE_EDIT is not defined in wp-config.php.",
+        "Add define('DISALLOW_FILE_EDIT', true); in wp-config.php.",
+    ),
+    "wordpress-wpdb-unprepared-sql": (
+        "$wpdb query uses a variable without $wpdb->prepare().",
+        "Always wrap queries with $wpdb->prepare().",
+    ),
 }
 
 

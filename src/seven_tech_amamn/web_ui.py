@@ -78,8 +78,10 @@ class AuditorRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"projects": items})
             return
 
-        if self.path == "/api/asvs":
-            data = evaluate_asvs_checklist(LAST_SCAN_STATE["findings"])
+        if self.path.startswith("/api/asvs"):
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            lang = (qs.get("lang") or ["ar"])[0].strip()
+            data = evaluate_asvs_checklist(LAST_SCAN_STATE["findings"], lang=lang)
             proj = LAST_SCAN_STATE.get("project_path")
             if proj and HISTORY_STORE:
                 signoffs = HISTORY_STORE.get_asvs_signoffs(Path(proj).name)
@@ -88,6 +90,19 @@ class AuditorRequestHandler(BaseHTTPRequestHandler):
                         it["signed_by"] = signoffs[it["id"]]["signed_by"]
                         it["signed_at"] = signoffs[it["id"]]["signed_at"]
             self._send_json(data)
+            return
+
+        if self.path.startswith("/api/findings"):
+            if not LAST_SCAN_STATE["summary"]:
+                self._send_json({"findings": []})
+                return
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            lang = "en" if (qs.get("lang") or ["ar"])[0].strip().lower() == "en" else "ar"
+            out = []
+            for item in LAST_SCAN_STATE["summary"]["findings"]:
+                msg_txt, rec_txt = localize_finding(item, lang=lang)
+                out.append({**item, "message": msg_txt, "recommendation": rec_txt})
+            self._send_json({"findings": out})
             return
 
         if self.path == "/api/fix-preview":
@@ -129,7 +144,7 @@ class AuditorRequestHandler(BaseHTTPRequestHandler):
             lang = (qs.get("lang") or ["ar"])[0].strip()
             if lang not in {"ar", "en"}:
                 lang = "ar"
-            asvs_data = evaluate_asvs_checklist(LAST_SCAN_STATE["findings"])
+            asvs_data = evaluate_asvs_checklist(LAST_SCAN_STATE["findings"], lang=lang)
             proj = LAST_SCAN_STATE.get("project_path")
             if proj and HISTORY_STORE:
                 signoffs = HISTORY_STORE.get_asvs_signoffs(Path(proj).name)
