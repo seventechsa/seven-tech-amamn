@@ -73,7 +73,14 @@ def run_doctor(check_network: bool = True) -> Dict[str, Any]:
         "python": sys.version.split()[0],
         "python_ok": sys.version_info >= (3, 10),
         "git_available": shutil.which("git") is not None,
+        "optional_tree_sitter": False,
     }
+    try:
+        import importlib.util
+
+        checks["optional_tree_sitter"] = importlib.util.find_spec("tree_sitter") is not None
+    except Exception:
+        checks["optional_tree_sitter"] = False
 
     # SQLite history DB check
     try:

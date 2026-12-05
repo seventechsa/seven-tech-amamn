@@ -1,5 +1,10 @@
 # Changelog
 
+## v2.5.0 (2026-12-05)
+- **Hardened Dockerfile:** Added non-root `python:3.12-slim` Dockerfile to run `seven-tech-amamn` in any CI environment.
+- **Optional `tree-sitter` AST Extra:** Added `[project.optional-dependencies] ast` in `pyproject.toml` and `optional_tree_sitter` status in `doctor`.
+- **GitHub Community Templates:** Added Issue templates (False Positive Report & New Rule Request) and Pull Request template.
+
 ## v2.4.0 (2026-12-05)
 - **CycloneDX 1.5 SBOM Generator:** Added `seven-tech-amamn sbom` to export standardized JSON SBOMs with `purl` identifiers.
 - **Git Pre-Commit Security Guard:** Added `install-hook` and `pre-commit` to block secrets and High/Critical issues on staged files before commit.
