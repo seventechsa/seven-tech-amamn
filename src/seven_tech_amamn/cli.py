@@ -286,7 +286,7 @@ def main(argv=None) -> None:
         if args.format == "json":
             print(json.dumps(summary, ensure_ascii=False, indent=2))
         else:
-            print(format_console_summary(summary))
+            print(format_console_summary(summary, lang=args.lang))
 
         if exceeds_fail_threshold(findings, args.fail_on):
             sys.exit(2)

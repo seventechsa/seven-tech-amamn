@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from . import __version__
+from .i18n import localize_finding
 from .models import Finding
 
 SEVERITY_CAPS = {
@@ -180,6 +181,7 @@ def export_html(
         loc = html.escape(item["location"] or "-")
         if item.get("line"):
             loc = f"{loc}:{item['line']}"
+        msg_txt, rec_txt = localize_finding(item, lang=lang)
         rows_html.append(
             f"""
             <tr>
@@ -187,8 +189,8 @@ def export_html(
               <td><code>{html.escape(item['module'].upper())}</code></td>
               <td><code>{html.escape(item['cwe'])}</code></td>
               <td><code>{loc}</code></td>
-              <td>{html.escape(item['message'])}</td>
-              <td>{html.escape(item['recommendation'])}</td>
+              <td>{html.escape(msg_txt)}</td>
+              <td>{html.escape(rec_txt)}</td>
             </tr>
             """
         )
@@ -321,17 +323,23 @@ def export_html(
     Path(output_path).write_text(doc, encoding="utf-8")
 
 
-def format_console_summary(summary: Dict[str, Any], top_n: int = 15) -> str:
+def format_console_summary(summary: Dict[str, Any], top_n: int = 15, lang: str = "ar") -> str:
+    is_en = lang.lower() == "en"
     sev = summary["by_severity"]
     mod = summary["by_module"]
+    header_title = (
+        f"  Seven Tech Amamn — Pre-Release Security Audit (v{__version__})"
+        if is_en
+        else f"  Seven Tech Amamn — تقرير التدقيق الأمني قبل النشر (v{__version__})"
+    )
     lines = [
         "=" * 64,
-        f"  Seven Tech Amamn — تقرير التدقيق الأمني قبل النشر (v{__version__})",
+        header_title,
         "=" * 64,
-        f"  درجة الأمان التقديرية : {summary['security_score']} / 100",
-        f"  إجمالي الملاحظات     : {summary['findings_count']} (مستبعد بالـ baseline: {summary.get('suppressed_by_baseline', 0)})",
-        f"  حسب الخطورة          : Critical={sev['Critical']} | High={sev['High']} | Medium={sev['Medium']} | Low={sev['Low']} | Info={sev['Info']}",
-        "  حسب الوحدة           : "
+        f"  {'Security Score       ' if is_en else 'درجة الأمان التقديرية'} : {summary['security_score']} / 100",
+        f"  {'Total Findings       ' if is_en else 'إجمالي الملاحظات     '} : {summary['findings_count']} ({'baseline suppressed' if is_en else 'مستبعد بالـ baseline'}: {summary.get('suppressed_by_baseline', 0)})",
+        f"  {'By Severity          ' if is_en else 'حسب الخطورة          '} : Critical={sev['Critical']} | High={sev['High']} | Medium={sev['Medium']} | Low={sev['Low']} | Info={sev['Info']}",
+        f"  {'By Module            ' if is_en else 'حسب الوحدة           '} : "
         + " | ".join(f"{k}={v}" for k, v in mod.items() if v > 0),
         "-" * 64,
     ]
@@ -340,17 +348,22 @@ def format_console_summary(summary: Dict[str, Any], top_n: int = 15) -> str:
         summary["findings"], key=lambda x: priority.get(x["severity"], 9)
     )
     if not sorted_findings:
-        lines.append("  لا توجد ملاحظات أمنية مرصودة.")
+        lines.append("  No security findings detected." if is_en else "  لا توجد ملاحظات أمنية مرصودة.")
     else:
-        lines.append(f"  أعلى {min(top_n, len(sorted_findings))} ملاحظات حسب الأولوية:")
+        lines.append(
+            f"  Top {min(top_n, len(sorted_findings))} findings by priority:"
+            if is_en
+            else f"  أعلى {min(top_n, len(sorted_findings))} ملاحظات حسب الأولوية:"
+        )
         for item in sorted_findings[:top_n]:
             loc = item.get("location") or "-"
             if item.get("line"):
                 loc = f"{loc}:{item['line']}"
+            msg_txt, _ = localize_finding(item, lang=lang)
             lines.append(
                 f"  - [{item['severity']}] ({item['module']}/{item['check']}) {loc}"
             )
-            lines.append(f"      {item['message']}")
+            lines.append(f"      {msg_txt}")
     lines.append("=" * 64)
     return "\n".join(lines)
 

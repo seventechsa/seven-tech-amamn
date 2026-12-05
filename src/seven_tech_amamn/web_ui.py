@@ -12,6 +12,7 @@ from .autofix import generate_autofix_proposals
 from .benchmark import run_benchmark
 from .engine import run_all_scanners
 from .history_store import HistoryStore
+from .i18n import localize_finding
 from .reporting import build_summary, export_html, export_sarif
 
 UI_HTML_PATH = Path(__file__).resolve().parent / "web_ui" / "index.html"
@@ -197,6 +198,7 @@ class AuditorRequestHandler(BaseHTTPRequestHandler):
         offline = bool(body.get("offline", False))
         skip_git = bool(body.get("skip_git", False))
         profile = "production" if body.get("production_profile") else "standard"
+        lang = "en" if str(body.get("lang", "ar")).lower() == "en" else "ar"
 
         if not target_url and not project_path:
             self._send_json(
@@ -219,7 +221,14 @@ class AuditorRequestHandler(BaseHTTPRequestHandler):
             LAST_SCAN_STATE["project_path"] = project_path
             if HISTORY_STORE:
                 HISTORY_STORE.record_scan(summary)
-            self._send_json(summary)
+            response_summary = dict(summary)
+            if lang == "en":
+                localized = []
+                for item in summary["findings"]:
+                    msg_en, rec_en = localize_finding(item, lang="en")
+                    localized.append({**item, "message": msg_en, "recommendation": rec_en})
+                response_summary["findings"] = localized
+            self._send_json(response_summary)
         except Exception as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
 

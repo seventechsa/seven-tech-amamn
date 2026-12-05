@@ -388,20 +388,19 @@
       <form id="auditForm">
         <div class="form-grid">
           <div>
-            <label for="projectPath">مسار مجلد المشروع المحلي (--path)</label>
+            <label for="projectPath" data-i18n="lblPath">مسار مجلد المشروع المحلي (--path)</label>
             <input id="projectPath" type="text" dir="ltr" placeholder="/path/to/your-project" value="" />
           </div>
           <div>
-            <label for="targetUrl">رابط الموقع اختيارياً (--url — فحص ترويسات HTTP السلبي)</label>
-            <input id="targetUrl" type="text" dir="ltr" placeholder="https://example.com أو http://localhost:8000" value="" />
+            <label for="targetUrl" data-i18n="lblUrl">رابط الموقع اختيارياً (--url — فحص ترويسات HTTP السلبي)</label>
+            <input id="targetUrl" type="text" dir="ltr" placeholder="https://example.com or http://localhost:8000" value="" />
           </div>
         </div>
         <div class="options-row">
           <div class="checks">
-            <label class="check-label"><input type="checkbox" id="optProd" /> وضع جاهزية الإنتاج (Production
-              Profile)</label>
-            <label class="check-label"><input type="checkbox" id="optOffline" /> وضع غير متصل (تخطي OSV.dev)</label>
-            <label class="check-label"><input type="checkbox" id="optSkipGit" /> تخطي فحص سجل Git التاريخي</label>
+            <label class="check-label"><input type="checkbox" id="optProd" /> <span data-i18n="optProd">وضع جاهزية الإنتاج (Production Profile)</span></label>
+            <label class="check-label"><input type="checkbox" id="optOffline" /> <span data-i18n="optOffline">وضع غير متصل (تخطي OSV.dev)</span></label>
+            <label class="check-label"><input type="checkbox" id="optSkipGit" /> <span data-i18n="optSkipGit">تخطي فحص سجل Git التاريخي</span></label>
           </div>
           <div class="actions">
             <button type="button" id="btnPortfolio" class="btn-secondary">محفظة المشاريع</button>
@@ -538,12 +537,12 @@
           <table>
             <thead>
               <tr>
-                <th>الخطورة</th>
-                <th>الوحدة</th>
+                <th data-i18n="thSev">الخطورة</th>
+                <th data-i18n="thMod">الوحدة</th>
                 <th>CWE</th>
-                <th>الموقع</th>
-                <th>الملاحظة</th>
-                <th>التوصية الدفاعية</th>
+                <th data-i18n="thLoc">الموقع</th>
+                <th data-i18n="thMsg">الملاحظة</th>
+                <th data-i18n="thRec">التوصية الدفاعية</th>
               </tr>
             </thead>
             <tbody id="findingsBody"></tbody>
@@ -664,6 +663,7 @@
             offline: document.getElementById("optOffline").checked,
             skip_git: document.getElementById("optSkipGit").checked,
             production_profile: document.getElementById("optProd").checked,
+            lang: uiLang,
           }),
         });
         const data = await res.json();
@@ -853,6 +853,15 @@
         pill: "البيئة المحلية فقط • 127.0.0.1",
         scan: "بدء الفحص الدفاعي", bench: "القياس الأكاديمي (Benchmark)",
         hist: "سجل الفحوصات", fix: "معاينة Auto-Fix", asvs: "قائمة OWASP ASVS", port: "محفظة المشاريع",
+        exportHtml: "تصدير HTML/PDF",
+        loading: "جارٍ تشغيل الفحص الدفاعي وتحليل الملفات والتبعيات...",
+        searchPh: "ابحث بالملف أو CWE أو النص...",
+        lblPath: "مسار مجلد المشروع المحلي (--path)",
+        lblUrl: "رابط الموقع اختيارياً (--url — فحص ترويسات HTTP السلبي)",
+        optProd: "وضع جاهزية الإنتاج (Production Profile)",
+        optOffline: "وضع غير متصل (تخطي OSV.dev)",
+        optSkipGit: "تخطي فحص سجل Git التاريخي",
+        thSev: "الخطورة", thMod: "الوحدة", thLoc: "الموقع", thMsg: "الملاحظة", thRec: "التوصية الدفاعية",
       },
       en: {
         dir: "ltr", toggle: "عربي",
@@ -861,6 +870,15 @@
         pill: "Local Dashboard • 127.0.0.1",
         scan: "Run Security Audit", bench: "Benchmark",
         hist: "Scan History", fix: "Auto-Fix Diff", asvs: "OWASP ASVS", port: "Portfolio",
+        exportHtml: "Export HTML/PDF",
+        loading: "Running defensive security audit and analyzing files & dependencies...",
+        searchPh: "Search by file, CWE, or message...",
+        lblPath: "Local Project Directory (--path)",
+        lblUrl: "Target URL optional (--url — Passive HTTP/TLS Header Check)",
+        optProd: "Production Readiness Profile",
+        optOffline: "Offline Mode (skip OSV.dev)",
+        optSkipGit: "Skip Git History Secret Scan",
+        thSev: "Severity", thMod: "Module", thLoc: "Location", thMsg: "Finding", thRec: "Remediation",
       },
     };
     document.getElementById("btnToggleLang").addEventListener("click", () => {
@@ -878,6 +896,14 @@
       document.getElementById("btnFixPreview").textContent = t.fix;
       document.getElementById("btnAsvs").textContent = t.asvs;
       document.getElementById("btnPortfolio").textContent = t.port;
+      document.getElementById("btnExportHtml").textContent = t.exportHtml;
+      document.getElementById("loadingBox").textContent = t.loading;
+      document.getElementById("searchInput").placeholder = t.searchPh;
+      document.getElementById("wlLang").value = uiLang;
+      document.querySelectorAll("[data-i18n]").forEach((el) => {
+        const key = el.getAttribute("data-i18n");
+        if (t[key]) el.textContent = t[key];
+      });
     });
   </script>
 </body>
