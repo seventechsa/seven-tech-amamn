@@ -23,6 +23,8 @@ It runs **100% locally** using Python's standard library (zero external dependen
 
 ## ✨ Key Capabilities (12 Defensive Modules)
 
+> 📖 For the complete, detailed inventory of all features in `v3.1.0`, see **[FEATURES.md](FEATURES.md)**.
+
 | Module | What It Audits |
 | :--- | :--- |
 | **`http`** | Passive HTTP security headers (`CSP`, `HSTS`, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`), cookie flags (`HttpOnly`, `Secure`, `SameSite`), `CORS`, TLS/SSL certificate expiry, and `/.well-known/security.txt` (with SSRF protection). |
