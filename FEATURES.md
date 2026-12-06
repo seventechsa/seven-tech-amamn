@@ -1,4 +1,4 @@
-# 🛡️ Seven Tech Amamn (`v4.0.0`) — Complete Feature Inventory
+# 🛡️ Seven Tech Amamn (`v4.1.0`) — Complete Feature Inventory
 
 **Seven Tech Amamn** is a free, open-source (**MIT License**), privacy-first **Pre-Release Defensive Security Gate & Post-Deploy Passive Monitor**. It runs **100% locally** using Python's standard library (zero mandatory external dependencies), ensuring source code never leaves your machine or CI runner.
 
@@ -27,7 +27,7 @@
 
 ## 2. Static Code & Taint Analysis (SAST & Secrets)
 
-- **Python Real AST Analyzer (`ast`):** Detects `eval`/`exec`, `os.system`, `subprocess.*(shell=True)`, `verify=False`, weak hashes (`hashlib.md5/sha1` with password context), and hardcoded secret assignments without comment/string false positives.
+- **Python Real AST & Data-Flow Taint Analyzer (`ast`):** Detects `eval`/`exec`, `os.system`, `subprocess.*(shell=True)`, `verify=False`, weak hashes, hardcoded secrets, AND intra-procedural AST data-flow taint from web request sources (`request.args/form/json/GET/POST`) into `cursor.execute()` (SQLi) and `open()` (Path Traversal) with source+sink `related_locations`.
 - **PHP / JS / TS Structural Lexer:** Masks single-line (`//`), multi-line (`/* ... */`), and string literals while preserving exact line numbers before matching dangerous calls.
 - **Context-Aware Precision Rules:**
   - SQL interpolation inspection scoped strictly to raw SQL arguments (`DB::raw`, `whereRaw`, `mysqli_query`), ignoring safe `?` parameter bindings and `(int)`/`intval()` casts.

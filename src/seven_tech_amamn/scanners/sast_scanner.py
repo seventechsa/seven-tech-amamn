@@ -4,7 +4,7 @@ import os
 import re
 from collections import Counter
 from pathlib import Path
-from typing import List, Pattern, Set, Tuple
+from typing import Dict, List, Optional, Pattern, Set, Tuple
 
 from ..models import Finding
 from .structural_lexer import mask_comments_and_strings
@@ -265,6 +265,157 @@ def _scan_python_ast(content: str, rel_path: str) -> List[Finding]:
                             "اقرأ الأسرار من os.environ بدلاً من كتابتها في الكود.",
                         )
 
+    findings.extend(_scan_python_ast_taint(tree, rel_path, lines))
+    return findings
+
+
+PY_TAINT_SOURCE_ATTRS = {"args", "form", "json", "values", "GET", "POST", "data", "cookies", "headers"}
+PY_TAINT_SANITIZERS = {"int", "float", "bool", "quote", "escape"}
+
+
+def _expr_is_tainted(node: ast.AST, tainted_vars: Dict[str, int]) -> Optional[int]:
+    """Return source line number if AST expression carries untrusted taint, else None."""
+    if isinstance(node, ast.Call):
+        fname = ""
+        if isinstance(node.func, ast.Name):
+            fname = node.func.id
+        elif isinstance(node.func, ast.Attribute):
+            fname = node.func.attr
+        if fname in PY_TAINT_SANITIZERS:
+            return None
+        if fname == "input":
+            return getattr(node, "lineno", 1)
+        if isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Attribute):
+            if node.func.value.attr in PY_TAINT_SOURCE_ATTRS:
+                return getattr(node, "lineno", 1)
+        for arg in node.args:
+            src = _expr_is_tainted(arg, tainted_vars)
+            if src is not None:
+                return src
+        if isinstance(node.func, ast.Attribute) and node.func.attr == "format":
+            for arg in node.args:
+                src = _expr_is_tainted(arg, tainted_vars)
+                if src is not None:
+                    return src
+            for kw in node.keywords:
+                src = _expr_is_tainted(kw.value, tainted_vars)
+                if src is not None:
+                    return src
+            return _expr_is_tainted(node.func.value, tainted_vars)
+        return None
+
+    if isinstance(node, ast.Subscript):
+        if isinstance(node.value, ast.Attribute) and node.value.attr in PY_TAINT_SOURCE_ATTRS:
+            return getattr(node, "lineno", 1)
+        return _expr_is_tainted(node.value, tainted_vars)
+
+    if isinstance(node, ast.Attribute) and node.attr in PY_TAINT_SOURCE_ATTRS:
+        if isinstance(node.value, ast.Name) and node.value.id in {"request", "req"}:
+            return getattr(node, "lineno", 1)
+
+    if isinstance(node, ast.Name):
+        return tainted_vars.get(node.id)
+
+    if isinstance(node, ast.JoinedStr):
+        for val in node.values:
+            if isinstance(val, ast.FormattedValue):
+                src = _expr_is_tainted(val.value, tainted_vars)
+                if src is not None:
+                    return src
+        return None
+
+    if isinstance(node, ast.BinOp):
+        left = _expr_is_tainted(node.left, tainted_vars)
+        return left if left is not None else _expr_is_tainted(node.right, tainted_vars)
+
+    return None
+
+
+def _scan_python_ast_taint(tree: ast.AST, rel_path: str, lines: List[str]) -> List[Finding]:
+    """Intra-procedural Python AST Data-Flow Taint analyzer (SQLi & Path Traversal)."""
+    findings: List[Finding] = []
+    scopes: List[List[ast.stmt]] = []
+    if isinstance(tree, ast.Module):
+        scopes.append(tree.body)
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            scopes.append(node.body)
+
+    seen_sinks: Set[Tuple[str, int]] = set()
+    for body in scopes:
+        tainted: Dict[str, int] = {}
+        for stmt in body:
+            if isinstance(stmt, ast.Assign):
+                src_line = _expr_is_tainted(stmt.value, tainted)
+                for target in stmt.targets:
+                    if isinstance(target, ast.Name):
+                        if src_line is not None:
+                            tainted[target.id] = src_line
+                        else:
+                            tainted.pop(target.id, None)
+            elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name) and stmt.value is not None:
+                src_line = _expr_is_tainted(stmt.value, tainted)
+                if src_line is not None:
+                    tainted[stmt.target.id] = src_line
+                else:
+                    tainted.pop(stmt.target.id, None)
+
+            for sub in ast.walk(stmt):
+                if not isinstance(sub, ast.Call):
+                    continue
+                cur = lines[sub.lineno - 1] if 1 <= sub.lineno <= len(lines) else ""
+                prev = lines[sub.lineno - 2] if 2 <= sub.lineno <= len(lines) else ""
+
+                if isinstance(sub.func, ast.Attribute) and sub.func.attr == "execute" and sub.args:
+                    src_line = _expr_is_tainted(sub.args[0], tainted)
+                    if src_line is not None and not _is_suppressed(cur, prev, "py-ast-taint-sqli"):
+                        key = ("py-ast-taint-sqli", sub.lineno)
+                        if key not in seen_sinks:
+                            seen_sinks.add(key)
+                            findings.append(
+                                Finding(
+                                    module="sast",
+                                    check="py-ast-taint-sqli",
+                                    severity="Critical",
+                                    cwe="CWE-89",
+                                    owasp="A03:2021-Injection",
+                                    message="تدفق مدخل مستخدم غير معقّم إلى cursor.execute() عبر تحليل AST Data-Flow.",
+                                    recommendation="مرّر الاستعلام كنص ثابت مع معاملات مربوطة cursor.execute('... %s', (val,)).",
+                                    location=rel_path,
+                                    line=sub.lineno,
+                                    confidence="high",
+                                    evidence=f"taint source line {src_line} -> execute() line {sub.lineno}",
+                                    related_locations=[
+                                        {"location": rel_path, "line": src_line, "role": "source"},
+                                        {"location": rel_path, "line": sub.lineno, "role": "sink"},
+                                    ],
+                                )
+                            )
+                elif isinstance(sub.func, ast.Name) and sub.func.id == "open" and sub.args:
+                    src_line = _expr_is_tainted(sub.args[0], tainted)
+                    if src_line is not None and not _is_suppressed(cur, prev, "py-ast-taint-path-traversal"):
+                        key = ("py-ast-taint-path-traversal", sub.lineno)
+                        if key not in seen_sinks:
+                            seen_sinks.add(key)
+                            findings.append(
+                                Finding(
+                                    module="sast",
+                                    check="py-ast-taint-path-traversal",
+                                    severity="High",
+                                    cwe="CWE-22",
+                                    owasp="A01:2021-Broken Access Control",
+                                    message="تدفق مدخل مستخدم مباشرة إلى open() عبر تحليل AST Data-Flow (احتمال Path Traversal).",
+                                    recommendation="تحقق من احتواء المسار داخل مجلد آمن عبر Path.resolve().is_relative_to(base).",
+                                    location=rel_path,
+                                    line=sub.lineno,
+                                    confidence="high",
+                                    evidence=f"taint source line {src_line} -> open() line {sub.lineno}",
+                                    related_locations=[
+                                        {"location": rel_path, "line": src_line, "role": "source"},
+                                        {"location": rel_path, "line": sub.lineno, "role": "sink"},
+                                    ],
+                                )
+                            )
     return findings
 
 
@@ -331,6 +482,10 @@ def scan_source_content(content: str, rel_path: str) -> List[Finding]:
                         for v in vars_in_cmd
                     ):
                         continue
+
+            # Precision filter 3: js-dangerously-set-innerhtml — ignore when DOMPurify/sanitize is applied
+            if check_id == "js-dangerously-set-innerhtml" and re.search(r"DOMPurify|sanitize", line, re.IGNORECASE):
+                continue
 
             # Context-aware severity adjustment for md5/sha1
             effective_sev = severity

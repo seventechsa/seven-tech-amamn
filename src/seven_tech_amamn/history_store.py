@@ -1,7 +1,8 @@
 import contextlib
 import json
+import os
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
@@ -15,11 +16,16 @@ class HistoryStore:
         self.path = Path(db_path) if db_path else DEFAULT_DB_PATH
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._init_schema()
+        try:
+            os.chmod(self.path, 0o600)
+        except OSError:
+            pass
 
     @contextlib.contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
         conn = sqlite3.connect(str(self.path))
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA secure_delete = ON")
         try:
             with conn:
                 yield conn
@@ -396,3 +402,26 @@ class HistoryStore:
             "fingerprints": json.loads(row["fingerprints_json"] or "[]"),
             "summary": json.loads(row["summary_json"] or "{}"),
         }
+
+    def prune_old_records(self, retention_days: int = 90, actor: str = "retention-policy") -> Dict[str, int]:
+        """Apply data-retention policy with SQLite secure_delete + VACUUM."""
+        if retention_days < 0:
+            raise ValueError("retention_days must be >= 0")
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=retention_days)).isoformat()
+        with self._connect() as conn:
+            c1 = conn.execute("DELETE FROM scans WHERE generated_at < ?", (cutoff,)).rowcount
+            c2 = conn.execute("DELETE FROM audit_log WHERE created_at < ?", (cutoff,)).rowcount
+        # Reclaim deleted pages outside a transaction
+        conn = sqlite3.connect(str(self.path))
+        try:
+            conn.execute("PRAGMA secure_delete = ON")
+            conn.execute("VACUUM")
+        finally:
+            conn.close()
+        self.log_audit_event(
+            actor=actor,
+            action="retention_prune",
+            target=str(self.path.name),
+            details={"retention_days": retention_days, "scans_deleted": c1, "audit_deleted": c2},
+        )
+        return {"scans_deleted": int(c1 or 0), "audit_deleted": int(c2 or 0), "retention_days": retention_days}

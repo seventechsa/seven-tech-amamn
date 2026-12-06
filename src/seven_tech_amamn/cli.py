@@ -32,6 +32,7 @@ from .reporting import (
     format_console_summary,
 )
 from .sbom import audit_sbom_file, diff_sboms, export_sbom, generate_cyclonedx_sbom
+from .threat_model import generate_threat_model
 from .web_ui import run_web_ui
 
 
@@ -71,6 +72,7 @@ def build_parser() -> argparse.ArgumentParser:
     scan_p.add_argument("--policy", dest="policy_path", help="مسار ملف Policy-as-Code (JSON/YAML)")
     scan_p.add_argument("--timeout", type=float, dest="timeout_seconds", help="مهلة قصوى للفحص بالثواني")
     scan_p.add_argument("--evidence-out", help="مسار توليد Release Evidence Bundle مختوم بـ SHA-256")
+    scan_p.add_argument("--attestation", help="مسار ملف Artifact Attestation لربطه بحزمة الأدلة والتحقق من تطابق الـ commit")
     scan_p.add_argument("--release-version", default="unversioned", help="رقم الإصدار لتوثيقه في حزمة الأدلة")
     scan_p.add_argument("--skip-git", action="store_true", help="تخطي فحص سجل Git التاريخي")
     scan_p.add_argument("--baseline", help="مسار ملف خط الأساس لعرض المشكلات الجديدة فقط")
@@ -227,6 +229,14 @@ def build_parser() -> argparse.ArgumentParser:
     al_p.add_argument("--limit", type=int, default=30)
     al_p.add_argument("--db-path", help="مسار مخصص لقاعدة بيانات SQLite")
 
+    ph_p = subparsers.add_parser("prune-history", help="تطبيق سياسة الاحتفاظ والحذف الآمن (secure_delete + VACUUM) لقاعدة SQLite")
+    ph_p.add_argument("--days", type=int, default=90, help="الاحتفاظ بسجلات آخر N يوماً فقط")
+    ph_p.add_argument("--db-path", help="مسار مخصص لقاعدة بيانات SQLite")
+
+    tm_p = subparsers.add_parser("threat-model", help="توليد نموذج تهديدات STRIDE مبسّط مرتبط بنتائج الفحص")
+    tm_p.add_argument("--path", required=True, help="مسار مجلد المشروع المحلي")
+    tm_p.add_argument("--offline", action="store_true")
+
     return parser
 
 
@@ -284,6 +294,18 @@ def main(argv=None) -> None:
     if args.command == "audit-log":
         store = HistoryStore(db_path=args.db_path)
         print(json.dumps(store.list_audit_log(limit=args.limit), ensure_ascii=False, indent=2))
+        sys.exit(0)
+
+    if args.command == "prune-history":
+        store = HistoryStore(db_path=args.db_path)
+        print(json.dumps(store.prune_old_records(retention_days=args.days), ensure_ascii=False, indent=2))
+        sys.exit(0)
+
+    if args.command == "threat-model":
+        res = run_coordinator_scan(
+            ScanRequest(project_path=args.path, offline=args.offline, skip_git=True)
+        )
+        print(json.dumps(generate_threat_model(args.path, res.findings), ensure_ascii=False, indent=2))
         sys.exit(0)
 
     if args.command == "doctor":
@@ -440,6 +462,12 @@ def main(argv=None) -> None:
             print("يجب تحديد --path أو --url أو كليهما.", file=sys.stderr)
             sys.exit(1)
 
+        label_for_gate = Path(args.path).name if args.path else (args.url or "local-project")
+        release_approval_for_gate = (
+            HistoryStore(db_path=args.db_path).get_release_approval(label_for_gate, args.release_version)
+            if (args.policy_path or args.preset or args.evidence_out) and args.release_version != "unversioned"
+            else None
+        )
         try:
             scan_res = run_coordinator_scan(
                 ScanRequest(
@@ -458,6 +486,7 @@ def main(argv=None) -> None:
                     policy_path=args.policy_path,
                     vex_path=args.vex,
                     timeout_seconds=args.timeout_seconds,
+                    release_approval=release_approval_for_gate,
                 )
             )
             findings = scan_res.findings
@@ -552,6 +581,11 @@ def main(argv=None) -> None:
                 if not persistence_blocked
                 else None
             )
+            att_doc = (
+                json.loads(Path(args.attestation).read_text(encoding="utf-8"))
+                if args.attestation
+                else None
+            )
             create_release_evidence_bundle(
                 summary=summary,
                 gate_decision=scan_res.gate_decision,
@@ -562,6 +596,7 @@ def main(argv=None) -> None:
                 asvs=asvs_doc,
                 release_approval=approval,
                 vex_applied=scan_res.vex_applied,
+                artifact_attestation=att_doc,
             )
         if args.webhook_url:
             send_webhook_notification(args.webhook_url, summary, project_name=args.project_name)

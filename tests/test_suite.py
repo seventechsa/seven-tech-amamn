@@ -56,7 +56,7 @@ from seven_tech_amamn.scanners.sca_scanner import _save_cache_atomic, collect_de
 class SevenTechAmamnTestSuite(unittest.TestCase):
     def test_benchmark_perfect_score(self) -> None:
         result = run_benchmark()
-        self.assertEqual(result["total_cases"], 23)
+        self.assertGreaterEqual(result["total_cases"], 35)
         self.assertEqual(result["FP"], 0)
         self.assertEqual(result["FN"], 0)
         self.assertEqual(result["precision"], 1.0)
@@ -1315,6 +1315,91 @@ class SevenTechAmamnTestSuite(unittest.TestCase):
         jb_root = Path(__file__).resolve().parent.parent / "jetbrains-plugin"
         self.assertTrue((jb_root / "src" / "main" / "resources" / "META-INF" / "plugin.xml").exists())
         self.assertTrue((jb_root / "src" / "main" / "kotlin" / "com" / "seventech" / "amamn" / "ScanProjectAction.kt").exists())
+
+    def test_v41_p0_policy_approvals_provenance_py_taint_benchmark_retention_and_stride(self) -> None:
+        from seven_tech_amamn.evidence_bundle import (
+            create_release_evidence_bundle,
+            verify_release_evidence_bundle,
+        )
+        from seven_tech_amamn.policy import evaluate_release_gate
+        from seven_tech_amamn.threat_model import generate_threat_model
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            # 1. Policy-as-Code required_scanners + require_release_approval
+            gate_no_approval = evaluate_release_gate(
+                findings=[],
+                security_score=100,
+                policy={"name": "prod", "required_scanners": ["sast"], "require_release_approval": True},
+                telemetry=[],
+                is_partial=False,
+                release_approval=None,
+            )
+            self.assertEqual(gate_no_approval["decision"], "FAIL")
+            self.assertEqual(len(gate_no_approval["reasons"]), 2)
+
+            # 2. Release Evidence Bundle commit-to-artifact provenance cross-check
+            summary = build_summary(None, str(root), [])
+            bundle_ok = str(root / "bundle_ok.json")
+            create_release_evidence_bundle(
+                summary=summary,
+                gate_decision={"decision": "PASS"},
+                coverage_matrix=[],
+                output_path=bundle_ok,
+                release_version="v4.1.0",
+                git_commit="aaaa1111",
+                git_tag="v4.1.0",
+                artifact_attestation={"attestation": {"predicate": {"gitCommit": "aaaa1111"}}},
+            )
+            v_ok = verify_release_evidence_bundle(bundle_ok)
+            self.assertTrue(v_ok["valid"])
+            self.assertTrue(v_ok["provenance_commit_match"])
+
+            bundle_mismatch = str(root / "bundle_bad.json")
+            create_release_evidence_bundle(
+                summary=summary,
+                gate_decision={"decision": "PASS"},
+                coverage_matrix=[],
+                output_path=bundle_mismatch,
+                release_version="v4.1.0",
+                git_commit="aaaa1111",
+                artifact_attestation={"attestation": {"predicate": {"gitCommit": "bbbb2222"}}},
+            )
+            v_bad = verify_release_evidence_bundle(bundle_mismatch)
+            self.assertFalse(v_bad["valid"])
+            self.assertFalse(v_bad["provenance_commit_match"])
+
+            # 3. Python AST Data-Flow Taint + related_locations + STRIDE Threat Model
+            (root / "views.py").write_text(
+                "def handler(request, cursor):\n"
+                "    uid = request.args.get('id')\n"
+                "    q = f'SELECT * FROM users WHERE id = {uid}'\n"
+                "    cursor.execute(q)\n",
+                encoding="utf-8",
+            )
+            res = coordinator_scan(ScanRequest(project_path=str(root), offline=True, skip_git=True, use_cache=False))
+            taint_hits = [f for f in res.findings if f.check == "py-ast-taint-sqli"]
+            self.assertEqual(len(taint_hits), 1)
+            self.assertEqual(len(taint_hits[0].related_locations), 2)
+
+            tm = generate_threat_model(str(root), res.findings)
+            self.assertGreaterEqual(tm["stride_summary"]["Tampering"], 1)
+
+            # 4. Benchmark per-language & per-rule breakdown
+            bench = run_benchmark()
+            self.assertGreaterEqual(bench["total_cases"], 35)
+            self.assertEqual(bench["f1_score"], 1.0)
+            self.assertIn("python", bench["by_language"])
+            self.assertIn("go", bench["by_language"])
+            self.assertIn("taint-sqli", bench["by_rule"])
+
+            # 5. SQLite 0600 permissions + retention pruning
+            db_path = root / "ret.db"
+            store = HistoryStore(db_path=str(db_path))
+            self.assertEqual(oct(db_path.stat().st_mode & 0o777), "0o600")
+            store.record_scan({"generated_at": "2020-01-01T00:00:00+00:00", "project_path": "old", "security_score": 90, "findings_count": 0, "by_severity": {}, "by_module": {}})
+            pruned = store.prune_old_records(retention_days=30)
+            self.assertEqual(pruned["scans_deleted"], 1)
 
 
 if __name__ == "__main__":

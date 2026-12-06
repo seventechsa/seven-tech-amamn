@@ -80,6 +80,7 @@ class ScanRequest:
     timeout_seconds: Optional[float] = None
     cancel_event: Optional[threading.Event] = None
     progress_callback: Optional[Callable[[str, int, int], None]] = None
+    release_approval: Optional[Dict[str, Any]] = None
 
 
 @dataclass
@@ -421,6 +422,7 @@ def scan(request: ScanRequest) -> ScanResult:
         telemetry,
         is_partial_now,
         policy_warnings=policy_warnings,
+        release_approval=request.release_approval,
     )
 
     strict_failed = False

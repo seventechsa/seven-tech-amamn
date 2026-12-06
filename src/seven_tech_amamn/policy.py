@@ -21,6 +21,8 @@ PRESETS: Dict[str, Dict[str, Any]] = {
         "min_score": 85,
         "require_full_coverage": True,
         "forbid_expired_suppressions": True,
+        "required_scanners": ["sast", "php_taint", "laravel", "authz", "sca"],
+        "require_release_approval": False,
     },
     "agency-report": {
         "name": "agency-report",
@@ -114,8 +116,9 @@ def evaluate_release_gate(
     telemetry: List[ScannerResult],
     is_partial: bool,
     policy_warnings: Optional[List[Finding]] = None,
+    release_approval: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Evaluate findings and coverage against a Policy-as-Code definition."""
+    """Evaluate findings, scanner coverage, and release approvals against Policy-as-Code."""
     reasons: List[str] = []
     counts = {"Critical": 0, "High": 0, "Medium": 0, "Low": 0, "Info": 0}
     for f in findings:
@@ -144,6 +147,21 @@ def evaluate_release_gate(
     if policy.get("require_full_coverage") and any(t.status == "error" for t in telemetry):
         reasons.append("One or more scanners failed during execution.")
 
+    required_scanners = list(policy.get("required_scanners") or [])
+    if required_scanners:
+        telem_map = {t.name: t for t in telemetry}
+        for req_name in required_scanners:
+            item = telem_map.get(req_name)
+            if item is None or item.status != "ok" or item.coverage != "full":
+                reasons.append(
+                    f"Required scanner '{req_name}' did not complete with full coverage "
+                    f"(status={item.status if item else 'missing'}, coverage={item.coverage if item else 'none'})."
+                )
+
+    if policy.get("require_release_approval"):
+        if not release_approval or str(release_approval.get("decision") or "").upper() != "APPROVED":
+            reasons.append("Policy requires human release approval (APPROVED), but none was recorded.")
+
     if policy.get("forbid_expired_suppressions") and policy_warnings:
         if any(w.check == "expired-suppression" for w in policy_warnings):
             reasons.append("Expired governance suppressions detected.")
@@ -161,5 +179,9 @@ def evaluate_release_gate(
         "security_score": security_score,
         "is_partial": is_partial,
         "counts": counts,
+        "required_scanners": required_scanners,
+        "release_approved": bool(
+            release_approval and str(release_approval.get("decision") or "").upper() == "APPROVED"
+        ),
         "evaluated_at": datetime.now(timezone.utc).isoformat(),
     }
