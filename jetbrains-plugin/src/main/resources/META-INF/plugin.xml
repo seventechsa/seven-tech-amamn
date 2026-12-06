@@ -1,0 +1,18 @@
+<idea-plugin>
+  <id>com.seventech.amamn</id>
+  <name>Seven Tech Amamn Security Gate</name>
+  <vendor url="https://github.com/seventechsa/seven-tech-amamn">Seven Tech</vendor>
+  <description>
+    Run local, privacy-first pre-release security audits (SAST, PHP Taint, Laravel AuthZ, SCA, IaC, Cloud/Supply-Chain)
+    directly inside PhpStorm, IntelliJ IDEA, PyCharm, and WebStorm using the installed seven-tech-amamn CLI.
+  </description>
+  <depends>com.intellij.modules.platform</depends>
+  <actions>
+    <action id="SevenTechAmamn.ScanProject"
+            class="com.seventech.amamn.ScanProjectAction"
+            text="Seven Tech Amamn: Scan Project"
+            description="Run local defensive security audit on the current project">
+      <add-to-group group-id="ToolsMenu" anchor="last"/>
+    </action>
+  </actions>
+</idea-plugin>

@@ -1219,6 +1219,103 @@ class SevenTechAmamnTestSuite(unittest.TestCase):
                 srv.shutdown()
                 srv.server_close()
 
+    def test_phase3_integrations_rbac_web_ui_governance_and_jetbrains(self) -> None:
+        from seven_tech_amamn.integrations import (
+            build_slack_blocks,
+            create_jira_issue,
+            create_linear_issue,
+        )
+        from seven_tech_amamn.rbac import has_permission, require_permission
+
+        # 1. Jira, Linear & Slack Block Kit (dry-run, metadata-only, HTTPS enforced)
+        f = Finding(
+            module="sast",
+            check="php-eval",
+            severity="Critical",
+            cwe="CWE-95",
+            owasp="A03",
+            message="Dangerous eval",
+            recommendation="Remove eval",
+            location="index.php",
+            line=10,
+        )
+        jira_res = create_jira_issue("https://jira.example.com", "sec@ex.com", "tok", f, "SEC", dry_run=True)
+        self.assertTrue(jira_res["dry_run"])
+        self.assertIn(f"fp-{f.fingerprint}", jira_res["payload"]["fields"]["labels"])
+        with self.assertRaises(ValueError):
+            create_jira_issue("http://insecure.local", "a", "b", f, "SEC", dry_run=True)
+
+        lin_res = create_linear_issue("lin-key", "team-1", f, dry_run=True)
+        self.assertTrue(lin_res["dry_run"])
+        self.assertEqual(lin_res["payload"]["variables"]["input"]["priority"], 1)
+
+        slack = build_slack_blocks(build_summary(None, None, [f], is_partial=True), project_name="Demo")
+        self.assertIn("[PARTIAL]", slack["text"])
+
+        # 2. RBAC permissions
+        self.assertFalse(has_permission("viewer", "release:approve"))
+        self.assertTrue(has_permission("release_manager", "release:approve"))
+        with self.assertRaises(PermissionError):
+            require_permission("developer", "release:approve")
+
+        # 3. Web UI governance APIs (/api/scanners, /api/triage, /api/release/approve, /api/audit-log) + RBAC
+        with tempfile.TemporaryDirectory() as tmpdir:
+            prev_key = web_ui.REQUIRED_API_KEY
+            prev_store = web_ui.HISTORY_STORE
+            web_ui.REQUIRED_API_KEY = "phase3-key"
+            web_ui.HISTORY_STORE = HistoryStore(db_path=str(Path(tmpdir) / "ui.db"))
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), web_ui.AuditorRequestHandler)
+            port = srv.server_address[1]
+            web_ui.BOUND_PORT = port
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                # Viewer denied release approval (403)
+                req_deny = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/release/approve",
+                    data=json.dumps({"project_label": "demo", "release_version": "v4.0.0"}).encode("utf-8"),
+                    headers={"X-API-Key": "phase3-key", "X-Role": "viewer", "Content-Type": "application/json"},
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx_err:
+                    opener.open(req_deny, timeout=5)
+                try:
+                    self.assertEqual(ctx_err.exception.code, 403)
+                finally:
+                    ctx_err.exception.close()
+
+                # Release manager succeeds (200)
+                req_ok = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/release/approve",
+                    data=json.dumps({"project_label": "demo", "release_version": "v4.0.0", "approved_by": "Lead"}).encode("utf-8"),
+                    headers={"X-API-Key": "phase3-key", "X-Role": "release_manager", "Content-Type": "application/json"},
+                    method="POST",
+                )
+                with opener.open(req_ok, timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                    body = json.loads(resp.read().decode("utf-8"))
+                    self.assertEqual(body["decision"], "APPROVED")
+
+                # Audit log records the approval
+                req_log = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/audit-log",
+                    headers={"X-API-Key": "phase3-key"},
+                )
+                with opener.open(req_log, timeout=5) as resp:
+                    logs = json.loads(resp.read().decode("utf-8"))["items"]
+                    self.assertTrue(any(item["action"] == "release_approval" for item in logs))
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                web_ui.REQUIRED_API_KEY = prev_key
+                web_ui.HISTORY_STORE = prev_store
+
+        # 4. JetBrains plugin scaffold exists
+        jb_root = Path(__file__).resolve().parent.parent / "jetbrains-plugin"
+        self.assertTrue((jb_root / "src" / "main" / "resources" / "META-INF" / "plugin.xml").exists())
+        self.assertTrue((jb_root / "src" / "main" / "kotlin" / "com" / "seventech" / "amamn" / "ScanProjectAction.kt").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -16,6 +16,8 @@ from .benchmark import run_benchmark
 from .coordinator import ScanRequest, scan
 from .history_store import HistoryStore
 from .i18n import localize_finding
+from .rbac import has_permission
+from .registry import DEFAULT_REGISTRY
 from .reporting import build_summary, export_html, export_sarif
 
 UI_HTML_PATH = Path(__file__).resolve().parent / "web_ui" / "index.html"
@@ -200,6 +202,22 @@ class AuditorRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"findings": out})
             return
 
+        if self.path.startswith("/api/scanners"):
+            self._send_json({"scanners": DEFAULT_REGISTRY.list_specs()})
+            return
+
+        if self.path.startswith("/api/triage"):
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            proj = (qs.get("project") or [""])[0].strip() or None
+            items = HISTORY_STORE.list_triage(proj) if HISTORY_STORE else []
+            self._send_json({"items": items})
+            return
+
+        if self.path.startswith("/api/audit-log"):
+            items = HISTORY_STORE.list_audit_log(limit=50) if HISTORY_STORE else []
+            self._send_json({"items": items})
+            return
+
         if self.path.startswith("/api/fix-preview"):
             proj = state.get("project_path")
             if not proj:
@@ -315,6 +333,10 @@ class AuditorRequestHandler(BaseHTTPRequestHandler):
         state = _get_session_state(self._session_id())
 
         if self.path == "/api/asvs/signoff":
+            role = (self.headers.get("X-Role") or "admin").strip().lower()
+            if not has_permission(role, "asvs:signoff"):
+                self._send_json({"error": "Forbidden: role cannot sign off ASVS."}, HTTPStatus.FORBIDDEN)
+                return
             length = int(self.headers.get("Content-Length", "0"))
             body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
             proj = state.get("project_path")
@@ -324,7 +346,50 @@ class AuditorRequestHandler(BaseHTTPRequestHandler):
                 self._send_json({"error": "Run a scan and specify an ASVS item first."}, HTTPStatus.BAD_REQUEST)
                 return
             HISTORY_STORE.save_asvs_signoff(Path(proj).name, asvs_id, signed_by, body.get("note", ""))
+            HISTORY_STORE.log_audit_event(signed_by, "asvs_signoff", f"{Path(proj).name}:{asvs_id}")
             self._send_json({"ok": True, "asvs_id": asvs_id, "signed_by": signed_by})
+            return
+
+        if self.path == "/api/triage":
+            role = (self.headers.get("X-Role") or "admin").strip().lower()
+            if not has_permission(role, "triage:edit"):
+                self._send_json({"error": "Forbidden: role cannot edit triage."}, HTTPStatus.FORBIDDEN)
+                return
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
+            fp = (body.get("fingerprint") or "").strip()
+            if not fp or not HISTORY_STORE:
+                self._send_json({"error": "fingerprint is required."}, HTTPStatus.BAD_REQUEST)
+                return
+            rec = HISTORY_STORE.upsert_triage(
+                fingerprint=fp,
+                project_label=(body.get("project_label") or "default").strip(),
+                owner=(body.get("owner") or "").strip(),
+                status=(body.get("status") or "open").strip(),
+                sla_due=(body.get("sla_due") or "").strip(),
+                note=(body.get("note") or "").strip(),
+                actor=(body.get("actor") or role).strip(),
+            )
+            self._send_json(rec)
+            return
+
+        if self.path == "/api/release/approve":
+            role = (self.headers.get("X-Role") or "admin").strip().lower()
+            if not has_permission(role, "release:approve"):
+                self._send_json({"error": "Forbidden: role cannot approve releases."}, HTTPStatus.FORBIDDEN)
+                return
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
+            proj = (body.get("project_label") or "").strip()
+            rel_ver = (body.get("release_version") or "").strip()
+            by = (body.get("approved_by") or "ReleaseManager").strip()
+            if not proj or not rel_ver or not HISTORY_STORE:
+                self._send_json({"error": "project_label and release_version are required."}, HTTPStatus.BAD_REQUEST)
+                return
+            rec = HISTORY_STORE.save_release_approval(
+                proj, rel_ver, by, (body.get("decision") or "APPROVED").strip(), (body.get("note") or "").strip()
+            )
+            self._send_json(rec)
             return
 
         if self.path != "/api/audit":

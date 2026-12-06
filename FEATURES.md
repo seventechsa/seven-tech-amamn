@@ -1,4 +1,4 @@
-# 🛡️ Seven Tech Amamn (`v3.2.0`) — Complete Feature Inventory
+# 🛡️ Seven Tech Amamn (`v4.0.0`) — Complete Feature Inventory
 
 **Seven Tech Amamn** is a free, open-source (**MIT License**), privacy-first **Pre-Release Defensive Security Gate & Post-Deploy Passive Monitor**. It runs **100% locally** using Python's standard library (zero mandatory external dependencies), ensuring source code never leaves your machine or CI runner.
 
@@ -13,7 +13,15 @@
 - **Per-File SHA-256 SAST Cache:** Stores per-file scan results in `$XDG_CACHE_HOME/seven-tech-amamn/` using atomic writes (`0600` permissions) keyed by `(tool_version, rel_path, content_sha256)`.
 - **Bounded Parallelism (`--jobs 1..8`):** Concurrent module execution with deterministic finding ordering so CI diffs never flake.
 - **Fault Isolation & Telemetry:** Each scanner returns isolated `ScannerResult` telemetry (`status`, `duration_ms`, `findings_count`, `coverage`, `error`); optional URL failures produce partial results instead of aborting source-code analysis.
-- **Coverage-Aware Release Gate (`--strict`):** Refuses a release decision when coverage is partial, a scanner fails, OSV cannot be verified, or a suppression has expired.
+- **Coverage-Aware Release Gate (`--strict`) & Policy-as-Code (`--policy`, `--preset`):** Refuses release when coverage is partial, a scanner fails, OSV cannot be verified, or a suppression has expired. Supports built-in presets (`laravel-release`, `agency-report`, `ci-pr`, `student-learning`) and custom YAML/JSON gate policies (`max_critical`, `max_high`, `min_score`, `blocked_checks`).
+- **Formal `ScannerRegistry`, `Coverage Matrix`, Timeout & Cancellation:** Central registry (`scanners` CLI + `/api/scanners`) with per-scanner Coverage Matrix, `--timeout`, cancellation events, and progress callbacks.
+- **Rich Finding Model:** Every finding includes a deterministic 16-char `fingerprint`, `confidence`, `evidence`, and `related_locations`.
+- **Release Evidence Bundle (`--evidence-out`, `verify-bundle`):** Tamper-evident SHA-256-sealed bundle combining Pass/Fail gate decision, Coverage Matrix, Findings, CycloneDX SBOM, OpenVEX justifications, ASVS sign-offs, and human release approvals (`release-approve`).
+- **Artifact Integrity Verifier (`attest`, `verify-artifact`):** SLSA-style local provenance attestation with SHA-256 artifact digests and optional HMAC-SHA256 signing.
+- **OpenVEX (`--vex`), SBOM SHA-256 Hashes & Rule Pack Manager (`rule-pack`):** Formal VEX justification for non-affected CVEs, SHA-256 manifest hashes in CycloneDX 1.5 SBOMs, and signed/versioned custom rule packs with ReDoS verification.
+- **Post-Deploy Drift Monitor (`monitor --detect-drift`):** Tracks baseline snapshots in SQLite, attributes drift to release versions, and deduplicates alerts (`should_alert`).
+- **Finding Triage, SLA, Audit Log & RBAC (`triage`, `audit-log`, `/api/triage`, `/api/audit-log`):** Assign owners, statuses, and SLA due dates (with breach detection), immutable local Audit Log, and role-based permissions (`viewer`, `developer`, `security_reviewer`, `release_manager`, `admin`).
+- **Issue Trackers & IDE Plugins:** HTTPS-only metadata connectors for **Jira**, **Linear**, and **Slack Block Kit**, plus security-hardened **VS Code** and **JetBrains** (PhpStorm/IntelliJ/PyCharm/WebStorm) plugins.
 
 ---
 
