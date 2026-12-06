@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
@@ -12,6 +13,9 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 from . import __version__
 from .context import ScanContext, ScannerResult
 from .models import Finding
+from .policy import evaluate_release_gate, load_policy
+from .registry import DEFAULT_REGISTRY
+from .reporting import compute_score
 from .scanners.api_mobile_go_auditor import audit_api_mobile_go_context
 from .scanners.authz_auditor import audit_authorization_context
 from .scanners.cloud_supply_auditor import audit_cloud_and_supply_chain_context
@@ -69,6 +73,12 @@ class ScanRequest:
     use_cache: bool = True
     cache_dir: Optional[str] = None
     suppressions_path: Optional[str] = None
+    preset: Optional[str] = None
+    policy_path: Optional[str] = None
+    vex_path: Optional[str] = None
+    timeout_seconds: Optional[float] = None
+    cancel_event: Optional[threading.Event] = None
+    progress_callback: Optional[Callable[[str, int, int], None]] = None
 
 
 @dataclass
@@ -80,12 +90,18 @@ class ScanResult:
     strict_failed: bool = False
     scope: str = "full"  # full | delta
     base_ref: Optional[str] = None
+    coverage_matrix: List[Dict[str, Any]] = field(default_factory=list)
+    gate_decision: Dict[str, Any] = field(default_factory=dict)
+    vex_applied: List[Dict[str, Any]] = field(default_factory=list)
 
     @property
     def is_partial(self) -> bool:
         """True when results cannot represent a full-project assessment."""
         return self.scope != "full" or any(
-            item.status == "error" or item.coverage == "delta" for item in self.telemetry
+            item.status == "error"
+            or item.coverage == "delta"
+            or (item.status == "skipped" and item.reason in ("cancelled", "timeout"))
+            for item in self.telemetry
         )
 
 
@@ -200,15 +216,19 @@ def _run_isolated(
 
 
 def scan(request: ScanRequest) -> ScanResult:
-    """Unified public scan facade with ProjectSnapshot, incremental planning, per-file caching & bounded parallelism."""
+    """Unified public scan facade with ProjectSnapshot, incremental planning, policy gate, caching & bounded parallelism."""
     total_t0 = time.perf_counter()
-    strict_sca = request.strict_sca or request.strict
+    policy = load_policy(policy_path=request.policy_path, preset=request.preset)
+    effective_profile = policy.get("profile", request.profile) if request.preset else request.profile
+    effective_strict = request.strict or bool(policy.get("strict", False))
+    strict_sca = request.strict_sca or effective_strict or bool(policy.get("strict_sca", False))
     telemetry: List[ScannerResult] = []
     all_findings: List[Finding] = []
     scope = "full"
     metrics: Dict[str, Any] = {
         "mode": "full",
         "scope": scope,
+        "preset": request.preset,
         "files_indexed": 0,
         "files_scanned": 0,
         "cache_hits": 0,
@@ -308,7 +328,7 @@ def scan(request: ScanRequest) -> ScanResult:
             ("openapi", lambda: audit_openapi_specs(request.project_path or ""), "full", None),
             ("custom", lambda: scan_with_custom_rules_context(ctx), "full", None),
         ]
-        if request.profile == "production":
+        if effective_profile == "production":
             plan.append(("prod", lambda: audit_production_readiness(request.project_path or ""), "full", None))
         if not request.skip_git:
             plan.append(("git", lambda: scan_git_history(request.project_path or ""), "full", None))
@@ -325,21 +345,48 @@ def scan(request: ScanRequest) -> ScanResult:
             )
 
         workers = max(1, min(8, request.jobs))
-        if workers == 1:
-            for name, fn, coverage, reason in plan:
+        total_steps = len(plan)
+        deadline = (total_t0 + request.timeout_seconds) if request.timeout_seconds else None
+
+        def _is_aborted() -> Optional[str]:
+            if request.cancel_event is not None and request.cancel_event.is_set():
+                return "cancelled"
+            if deadline is not None and time.perf_counter() > deadline:
+                return "timeout"
+            return None
+
+        if workers == 1 or deadline is not None or request.cancel_event is not None:
+            for idx, (name, fn, coverage, reason) in enumerate(plan, start=1):
+                abort_reason = _is_aborted()
+                if abort_reason:
+                    telemetry.append(
+                        ScannerResult(
+                            name=name,
+                            status="skipped",
+                            duration_ms=0.0,
+                            findings_count=0,
+                            coverage="skipped",
+                            reason=abort_reason,
+                        )
+                    )
+                    continue
                 res = _run_isolated(name, fn, coverage, reason)
                 telemetry.append(res)
                 all_findings.extend(res.findings)
+                if request.progress_callback:
+                    request.progress_callback(name, idx, total_steps)
         else:
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 futures = [
                     (name, pool.submit(_run_isolated, name, fn, coverage, reason))
                     for name, fn, coverage, reason in plan
                 ]
-                for _name, fut in futures:
+                for idx, (name, fut) in enumerate(futures, start=1):
                     res = fut.result()
                     telemetry.append(res)
                     all_findings.extend(res.findings)
+                    if request.progress_callback:
+                        request.progress_callback(name, idx, total_steps)
 
         metrics.update(ctx.cache_metrics())
 
@@ -355,16 +402,39 @@ def scan(request: ScanRequest) -> ScanResult:
     all_findings = _deterministic_sort(all_findings)
     metrics["total_duration_ms"] = round((time.perf_counter() - total_t0) * 1000.0, 2)
 
+    coverage_matrix = DEFAULT_REGISTRY.build_coverage_matrix(telemetry)
+    is_partial_now = scope != "full" or any(
+        item.status == "error"
+        or item.coverage == "delta"
+        or (item.status == "skipped" and item.reason in ("cancelled", "timeout"))
+        for item in telemetry
+    )
+    score_now = compute_score(all_findings)
+    gate_decision = evaluate_release_gate(
+        all_findings,
+        score_now,
+        policy,
+        telemetry,
+        is_partial_now,
+        policy_warnings=policy_warnings,
+    )
+
     strict_failed = False
-    if request.strict:
+    if effective_strict:
         has_scanner_err = any(t.status == "error" for t in telemetry)
         has_expired_sup = any(w.check == "expired-suppression" for w in policy_warnings)
         has_incomplete_coverage = (
             scope != "full"
             or request.offline
-            or any(t.coverage == "delta" for t in telemetry)
+            or any(
+                t.coverage == "delta" or (t.status == "skipped" and t.reason in ("cancelled", "timeout"))
+                for t in telemetry
+            )
         )
         strict_failed = has_scanner_err or has_expired_sup or has_incomplete_coverage
+    if request.policy_path or request.preset:
+        if gate_decision.get("decision") == "FAIL":
+            strict_failed = True
 
     return ScanResult(
         findings=all_findings,
@@ -374,4 +444,6 @@ def scan(request: ScanRequest) -> ScanResult:
         strict_failed=strict_failed,
         scope=scope,
         base_ref=request.changed_ref if scope == "delta" else None,
+        coverage_matrix=coverage_matrix,
+        gate_decision=gate_decision,
     )

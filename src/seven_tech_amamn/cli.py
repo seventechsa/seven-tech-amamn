@@ -12,7 +12,10 @@ from .benchmark import run_benchmark
 from .coordinator import ScanRequest, scan as run_coordinator_scan
 from .devtools import EXPLAIN_CATALOG, diff_scan_reports, explain_check, format_explain_text
 from .engine import run_all_scanners
+from .evidence_bundle import create_release_evidence_bundle, verify_release_evidence_bundle
 from .history_store import HistoryStore
+from .policy import PRESETS
+from .registry import DEFAULT_REGISTRY
 from .monitor import run_passive_monitor
 from .notifications import send_webhook_notification
 from .onboarding import init_project, run_doctor
@@ -61,6 +64,11 @@ def build_parser() -> argparse.ArgumentParser:
     scan_p.add_argument("--jobs", type=int, default=4, help="عدد الخيوط المتوازية المحدودة (1-8، الافتراضي: 4)")
     scan_p.add_argument("--no-cache", action="store_true", help="تعطيل كاش SAST المحلي لكل ملف")
     scan_p.add_argument("--suppressions", help="مسار ملف الاستثناءات المحكومة (.amamn-suppressions.json)")
+    scan_p.add_argument("--preset", choices=sorted(PRESETS.keys()), help="قالب جاهز (laravel-release | agency-report | ci-pr | student-learning)")
+    scan_p.add_argument("--policy", dest="policy_path", help="مسار ملف Policy-as-Code (JSON/YAML)")
+    scan_p.add_argument("--timeout", type=float, dest="timeout_seconds", help="مهلة قصوى للفحص بالثواني")
+    scan_p.add_argument("--evidence-out", help="مسار توليد Release Evidence Bundle مختوم بـ SHA-256")
+    scan_p.add_argument("--release-version", default="unversioned", help="رقم الإصدار لتوثيقه في حزمة الأدلة")
     scan_p.add_argument("--skip-git", action="store_true", help="تخطي فحص سجل Git التاريخي")
     scan_p.add_argument("--baseline", help="مسار ملف خط الأساس لعرض المشكلات الجديدة فقط")
     scan_p.add_argument("--save-baseline", help="حفظ النتائج الحالية كملف خط أساس")
@@ -171,6 +179,24 @@ def build_parser() -> argparse.ArgumentParser:
     pc_p = subparsers.add_parser("pre-commit", help="فحص الملفات المجهّزة في Git (Staged Files) قبل الـ Commit")
     pc_p.add_argument("--path", default=".", help="مسار مستودع Git المحلي")
 
+    # Phase 1 governance commands: scanners, verify-bundle, release-approve, audit-log
+    subparsers.add_parser("scanners", help="عرض سجل الكواشف المسجّلة في ScannerRegistry")
+
+    vb_p = subparsers.add_parser("verify-bundle", help="التحقق من تكامل Release Evidence Bundle (SHA-256)")
+    vb_p.add_argument("bundle_file", help="مسار ملف حزمة الأدلة")
+
+    ra_p = subparsers.add_parser("release-approve", help="تسجيل موافقة بشرية موثقة لإصدار في Audit Log")
+    ra_p.add_argument("--project", required=True, help="اسم المشروع")
+    ra_p.add_argument("--release", required=True, help="رقم الإصدار (مثل v1.4.0)")
+    ra_p.add_argument("--by", required=True, help="اسم المُعتمد")
+    ra_p.add_argument("--decision", choices=["APPROVED", "REJECTED"], default="APPROVED")
+    ra_p.add_argument("--note", default="")
+    ra_p.add_argument("--db-path", help="مسار مخصص لقاعدة بيانات SQLite")
+
+    al_p = subparsers.add_parser("audit-log", help="عرض سجل التدقيق المحلي (Audit Log)")
+    al_p.add_argument("--limit", type=int, default=30)
+    al_p.add_argument("--db-path", help="مسار مخصص لقاعدة بيانات SQLite")
+
     return parser
 
 
@@ -208,6 +234,26 @@ def main(argv=None) -> None:
 
     if args.command == "diff":
         print(json.dumps(diff_scan_reports(args.old_report, args.new_report), ensure_ascii=False, indent=2))
+        sys.exit(0)
+
+    if args.command == "scanners":
+        print(json.dumps(DEFAULT_REGISTRY.list_specs(), ensure_ascii=False, indent=2))
+        sys.exit(0)
+
+    if args.command == "verify-bundle":
+        res = verify_release_evidence_bundle(args.bundle_file)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        sys.exit(0 if res["valid"] else 2)
+
+    if args.command == "release-approve":
+        store = HistoryStore(db_path=args.db_path)
+        rec = store.save_release_approval(args.project, args.release, args.by, args.decision, args.note)
+        print(json.dumps(rec, ensure_ascii=False, indent=2))
+        sys.exit(0)
+
+    if args.command == "audit-log":
+        store = HistoryStore(db_path=args.db_path)
+        print(json.dumps(store.list_audit_log(limit=args.limit), ensure_ascii=False, indent=2))
         sys.exit(0)
 
     if args.command == "doctor":
@@ -337,6 +383,9 @@ def main(argv=None) -> None:
                     jobs=args.jobs,
                     use_cache=not args.no_cache,
                     suppressions_path=args.suppressions,
+                    preset=args.preset,
+                    policy_path=args.policy_path,
+                    timeout_seconds=args.timeout_seconds,
                 )
             )
             findings = scan_res.findings
@@ -370,6 +419,8 @@ def main(argv=None) -> None:
             base_ref=scan_res.base_ref,
         )
         summary["metrics"] = scan_res.metrics
+        summary["coverage_matrix"] = scan_res.coverage_matrix
+        summary["gate_decision"] = scan_res.gate_decision
 
         if args.record_history and not persistence_blocked:
             HistoryStore(db_path=args.db_path).record_scan(summary)
@@ -419,6 +470,26 @@ def main(argv=None) -> None:
             export_pr_comment(summary, args.pr_comment_out)
         if args.badge_out:
             export_svg_badge(summary, args.badge_out)
+        if args.evidence_out:
+            label = Path(args.path).name if args.path else (args.url or "local-project")
+            store = HistoryStore(db_path=args.db_path)
+            approval = store.get_release_approval(label, args.release_version)
+            sbom_doc = generate_cyclonedx_sbom(args.path) if args.path else None
+            asvs_doc = (
+                evaluate_asvs_checklist(findings, lang=args.lang, project_path=args.path)
+                if not persistence_blocked
+                else None
+            )
+            create_release_evidence_bundle(
+                summary=summary,
+                gate_decision=scan_res.gate_decision,
+                coverage_matrix=scan_res.coverage_matrix,
+                output_path=args.evidence_out,
+                release_version=args.release_version,
+                sbom=sbom_doc,
+                asvs=asvs_doc,
+                release_approval=approval,
+            )
         if args.webhook_url:
             send_webhook_notification(args.webhook_url, summary, project_name=args.project_name)
 

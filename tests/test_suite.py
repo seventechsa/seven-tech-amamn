@@ -1042,6 +1042,75 @@ class SevenTechAmamnTestSuite(unittest.TestCase):
             web_ui._prune_expired_sessions(now=web_ui.SESSION_TTL_SECONDS + 10.0)
             self.assertNotIn("expired-sid", web_ui.AUTHENTICATED_SESSIONS)
 
+    def test_phase1_rich_finding_registry_policy_presets_evidence_bundle_and_audit_log(self) -> None:
+        from seven_tech_amamn.evidence_bundle import (
+            create_release_evidence_bundle,
+            verify_release_evidence_bundle,
+        )
+        from seven_tech_amamn.registry import DEFAULT_REGISTRY
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / "app.php").write_text("<?php eval($_GET['x']);\n", encoding="utf-8")
+            policy_file = root / "amamn-policy.yml"
+            policy_file.write_text("name: strict-demo\nmax_critical: 0\nmin_score: 95\n", encoding="utf-8")
+
+            # 1. Policy-as-Code Gate + Rich Finding fingerprint + Coverage Matrix + Progress callback
+            seen_progress = []
+            res = coordinator_scan(
+                ScanRequest(
+                    project_path=str(root),
+                    offline=True,
+                    skip_git=True,
+                    policy_path=str(policy_file),
+                    use_cache=False,
+                    progress_callback=lambda name, i, n: seen_progress.append((name, i, n)),
+                )
+            )
+            self.assertEqual(res.gate_decision["decision"], "FAIL")
+            self.assertTrue(res.strict_failed)
+            self.assertTrue(len(res.coverage_matrix) >= 10)
+            self.assertTrue(all(len(f.fingerprint) == 16 for f in res.findings))
+            self.assertGreater(len(seen_progress), 0)
+            self.assertGreaterEqual(len(DEFAULT_REGISTRY.list_specs()), 15)
+
+            # 2. Cancellation marks scan partial
+            cancel = threading.Event()
+            cancel.set()
+            cancelled = coordinator_scan(
+                ScanRequest(project_path=str(root), offline=True, skip_git=True, cancel_event=cancel, use_cache=False)
+            )
+            self.assertTrue(cancelled.is_partial)
+
+            # 3. Release approval + Audit Log + Release Evidence Bundle (verify & tamper detection)
+            db_path = str(root / "audit.db")
+            store = HistoryStore(db_path=db_path)
+            approval = store.save_release_approval("demo", "v1.0.0", "Diaa", "APPROVED", "LGTM")
+            self.assertEqual(store.get_release_approval("demo", "v1.0.0")["approved_by"], "Diaa")
+            logs = store.list_audit_log()
+            self.assertTrue(any(l["action"] == "release_approval" for l in logs))
+
+            summary = build_summary(None, str(root), res.findings)
+            bundle_path = str(root / "evidence.json")
+            create_release_evidence_bundle(
+                summary=summary,
+                gate_decision=res.gate_decision,
+                coverage_matrix=res.coverage_matrix,
+                output_path=bundle_path,
+                release_version="v1.0.0",
+                release_approval=approval,
+            )
+            ver_ok = verify_release_evidence_bundle(bundle_path)
+            self.assertTrue(ver_ok["valid"])
+
+            # Tamper with bundle and confirm verification fails
+            tampered = json.loads(Path(bundle_path).read_text(encoding="utf-8"))
+            tampered["sections"]["gate_decision"]["decision"] = "PASS"
+            Path(bundle_path).write_text(json.dumps(tampered), encoding="utf-8")
+            ver_bad = verify_release_evidence_bundle(bundle_path)
+            self.assertFalse(ver_bad["valid"])
+            self.assertIn("gate_decision", ver_bad["mismatched_sections"])
+
 
 if __name__ == "__main__":
     unittest.main()

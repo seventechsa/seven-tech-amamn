@@ -58,6 +58,55 @@ class HistoryStore:
                 )
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS release_approvals (
+                    project_label TEXT NOT NULL,
+                    release_version TEXT NOT NULL,
+                    approved_by TEXT NOT NULL,
+                    approved_at TEXT NOT NULL,
+                    decision TEXT NOT NULL,
+                    note TEXT DEFAULT '',
+                    PRIMARY KEY (project_label, release_version)
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS audit_log (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    created_at TEXT NOT NULL,
+                    actor TEXT NOT NULL,
+                    action TEXT NOT NULL,
+                    target TEXT NOT NULL,
+                    details_json TEXT DEFAULT '{}'
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS finding_triage (
+                    fingerprint TEXT PRIMARY KEY,
+                    project_label TEXT NOT NULL,
+                    owner TEXT DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'open',
+                    sla_due TEXT DEFAULT '',
+                    note TEXT DEFAULT '',
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS monitor_snapshots (
+                    target_url TEXT PRIMARY KEY,
+                    release_version TEXT DEFAULT '',
+                    captured_at TEXT NOT NULL,
+                    fingerprints_json TEXT NOT NULL,
+                    summary_json TEXT NOT NULL
+                )
+                """
+            )
 
     def record_scan(self, summary: Dict[str, Any]) -> int:
         proj = summary.get("project_path") or summary.get("target_url") or "local-project"
@@ -178,4 +227,172 @@ class HistoryStore:
                 "note": r["note"],
             }
             for r in rows
+        }
+
+    def log_audit_event(
+        self, actor: str, action: str, target: str, details: Optional[Dict[str, Any]] = None
+    ) -> int:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO audit_log (created_at, actor, action, target, details_json) VALUES (?, ?, ?, ?, ?)",
+                (now, actor, action, target, json.dumps(details or {}, ensure_ascii=False)),
+            )
+            return int(cur.lastrowid or 0)
+
+    def list_audit_log(self, limit: int = 50) -> List[Dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM audit_log ORDER BY id DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [
+            {
+                "id": r["id"],
+                "created_at": r["created_at"],
+                "actor": r["actor"],
+                "action": r["action"],
+                "target": r["target"],
+                "details": json.loads(r["details_json"] or "{}"),
+            }
+            for r in rows
+        ]
+
+    def save_release_approval(
+        self,
+        project_label: str,
+        release_version: str,
+        approved_by: str,
+        decision: str = "APPROVED",
+        note: str = "",
+    ) -> Dict[str, Any]:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO release_approvals (project_label, release_version, approved_by, approved_at, decision, note)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(project_label, release_version)
+                DO UPDATE SET approved_by=excluded.approved_by, approved_at=excluded.approved_at,
+                              decision=excluded.decision, note=excluded.note
+                """,
+                (project_label, release_version, approved_by, now, decision, note),
+            )
+        self.log_audit_event(
+            actor=approved_by,
+            action="release_approval",
+            target=f"{project_label}@{release_version}",
+            details={"decision": decision, "note": note},
+        )
+        return {
+            "project_label": project_label,
+            "release_version": release_version,
+            "approved_by": approved_by,
+            "approved_at": now,
+            "decision": decision,
+            "note": note,
+        }
+
+    def get_release_approval(self, project_label: str, release_version: str) -> Optional[Dict[str, Any]]:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM release_approvals WHERE project_label = ? AND release_version = ?",
+                (project_label, release_version),
+            ).fetchone()
+        if not row:
+            return None
+        return dict(row)
+
+    def upsert_triage(
+        self,
+        fingerprint: str,
+        project_label: str,
+        owner: str = "",
+        status: str = "open",
+        sla_due: str = "",
+        note: str = "",
+        actor: str = "local-user",
+    ) -> Dict[str, Any]:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO finding_triage (fingerprint, project_label, owner, status, sla_due, note, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(fingerprint)
+                DO UPDATE SET project_label=excluded.project_label, owner=excluded.owner,
+                              status=excluded.status, sla_due=excluded.sla_due,
+                              note=excluded.note, updated_at=excluded.updated_at
+                """,
+                (fingerprint, project_label, owner, status, sla_due, note, now),
+            )
+        self.log_audit_event(
+            actor=actor,
+            action="finding_triage",
+            target=fingerprint,
+            details={"project_label": project_label, "owner": owner, "status": status, "sla_due": sla_due},
+        )
+        return {
+            "fingerprint": fingerprint,
+            "project_label": project_label,
+            "owner": owner,
+            "status": status,
+            "sla_due": sla_due,
+            "note": note,
+            "updated_at": now,
+        }
+
+    def list_triage(self, project_label: Optional[str] = None) -> List[Dict[str, Any]]:
+        with self._connect() as conn:
+            if project_label:
+                rows = conn.execute(
+                    "SELECT * FROM finding_triage WHERE project_label = ? ORDER BY updated_at DESC",
+                    (project_label,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM finding_triage ORDER BY updated_at DESC"
+                ).fetchall()
+        today = datetime.now(timezone.utc).date().isoformat()
+        items = []
+        for r in rows:
+            d = dict(r)
+            d["sla_breached"] = bool(d["sla_due"] and d["status"] == "open" and d["sla_due"] < today)
+            items.append(d)
+        return items
+
+    def save_monitor_snapshot(
+        self, target_url: str, release_version: str, fingerprints: List[str], summary: Dict[str, Any]
+    ) -> None:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO monitor_snapshots (target_url, release_version, captured_at, fingerprints_json, summary_json)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(target_url)
+                DO UPDATE SET release_version=excluded.release_version, captured_at=excluded.captured_at,
+                              fingerprints_json=excluded.fingerprints_json, summary_json=excluded.summary_json
+                """,
+                (
+                    target_url,
+                    release_version,
+                    now,
+                    json.dumps(sorted(set(fingerprints))),
+                    json.dumps(summary, ensure_ascii=False),
+                ),
+            )
+
+    def get_monitor_snapshot(self, target_url: str) -> Optional[Dict[str, Any]]:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM monitor_snapshots WHERE target_url = ?", (target_url,)
+            ).fetchone()
+        if not row:
+            return None
+        return {
+            "target_url": row["target_url"],
+            "release_version": row["release_version"],
+            "captured_at": row["captured_at"],
+            "fingerprints": json.loads(row["fingerprints_json"] or "[]"),
+            "summary": json.loads(row["summary_json"] or "{}"),
         }
