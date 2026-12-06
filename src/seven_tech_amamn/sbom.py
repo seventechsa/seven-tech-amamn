@@ -1,3 +1,4 @@
+import hashlib
 import json
 import urllib.error
 import urllib.request
@@ -14,7 +15,15 @@ ECOSYSTEM_PURL_TYPE = {
     "Packagist": "composer",
     "npm": "npm",
     "PyPI": "pypi",
+    "Go": "golang",
 }
+
+
+def _manifest_sha256(path: Path) -> str:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return ""
 
 
 def generate_cyclonedx_sbom(project_path: str) -> Dict[str, Any]:
@@ -22,22 +31,26 @@ def generate_cyclonedx_sbom(project_path: str) -> Dict[str, Any]:
     root = Path(project_path).resolve()
     deps = collect_dependencies(str(root))
 
+    manifest_hashes: Dict[str, str] = {}
     components: List[Dict[str, Any]] = []
     for eco, name, version, source_file in deps:
         purl_type = ECOSYSTEM_PURL_TYPE.get(eco, eco.lower())
         purl = f"pkg:{purl_type}/{name}@{version}"
-        components.append(
-            {
-                "type": "library",
-                "name": name,
-                "version": version,
-                "purl": purl,
-                "properties": [
-                    {"name": "amamn:ecosystem", "value": eco},
-                    {"name": "amamn:source_manifest", "value": source_file},
-                ],
-            }
-        )
+        if source_file not in manifest_hashes:
+            manifest_hashes[source_file] = _manifest_sha256(root / source_file)
+        comp: Dict[str, Any] = {
+            "type": "library",
+            "name": name,
+            "version": version,
+            "purl": purl,
+            "properties": [
+                {"name": "amamn:ecosystem", "value": eco},
+                {"name": "amamn:source_manifest", "value": source_file},
+            ],
+        }
+        if manifest_hashes[source_file]:
+            comp["hashes"] = [{"alg": "SHA-256", "content": manifest_hashes[source_file]}]
+        components.append(comp)
 
     return {
         "bomFormat": "CycloneDX",

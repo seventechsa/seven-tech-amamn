@@ -34,6 +34,7 @@ from .scanners.production_auditor import audit_production_readiness
 from .scanners.sast_scanner import SCAN_EXTENSIONS, scan_source_content
 from .scanners.sca_scanner import scan_dependencies
 from .suppressions import apply_suppressions
+from .vex import apply_vex
 
 FULL_SCAN_TRIGGER_FILES = {
     "composer.lock",
@@ -390,9 +391,12 @@ def scan(request: ScanRequest) -> ScanResult:
 
         metrics.update(ctx.cache_metrics())
 
-    # 3. Governed Suppressions
+    # 3. Governed Suppressions & OpenVEX
     suppressed_count = 0
     policy_warnings: List[Finding] = []
+    vex_applied: List[Dict[str, Any]] = []
+    if request.vex_path:
+        all_findings, vex_applied = apply_vex(all_findings, request.vex_path)
     if request.suppressions_path:
         all_findings, suppressed_count, policy_warnings = apply_suppressions(
             all_findings, request.suppressions_path
@@ -446,4 +450,5 @@ def scan(request: ScanRequest) -> ScanResult:
         base_ref=request.changed_ref if scope == "delta" else None,
         coverage_matrix=coverage_matrix,
         gate_decision=gate_decision,
+        vex_applied=vex_applied,
     )

@@ -1111,6 +1111,114 @@ class SevenTechAmamnTestSuite(unittest.TestCase):
             self.assertFalse(ver_bad["valid"])
             self.assertIn("gate_decision", ver_bad["mismatched_sections"])
 
+    def test_phase2_vex_sbom_hashes_artifact_attest_drift_triage_and_rule_packs(self) -> None:
+        from seven_tech_amamn.artifact_verifier import (
+            create_artifact_attestation,
+            verify_artifact_attestation,
+        )
+        from seven_tech_amamn.rule_packs import (
+            export_rule_pack,
+            install_rule_pack,
+            verify_rule_pack,
+        )
+        from seven_tech_amamn.sbom import generate_cyclonedx_sbom
+        from seven_tech_amamn.vex import apply_vex
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            # 1. OpenVEX filtering
+            vex_file = root / "app.vex.json"
+            vex_file.write_text(
+                json.dumps(
+                    {
+                        "statements": [
+                            {
+                                "vulnerability": {"name": "CVE-2024-9999"},
+                                "status": "not_affected",
+                                "justification": "vulnerable_code_not_in_execute_path",
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            sca_f = Finding(
+                module="sca",
+                check="vulnerable-dependency:demo",
+                severity="High",
+                cwe="CWE-1104",
+                owasp="A06",
+                message="CVE-2024-9999 in demo",
+                recommendation="upgrade",
+                location="requirements.txt",
+            )
+            rem, applied = apply_vex([sca_f], str(vex_file))
+            self.assertEqual(len(rem), 0)
+            self.assertEqual(len(applied), 1)
+
+            # 2. SBOM SHA-256 hashes
+            (root / "requirements.txt").write_text("requests==2.32.0\n", encoding="utf-8")
+            sbom_doc = generate_cyclonedx_sbom(str(root))
+            self.assertTrue(sbom_doc["components"][0]["hashes"][0]["alg"] == "SHA-256")
+
+            # 3. Artifact Integrity Verifier (create, verify, tamper detection)
+            art = root / "release.tar.gz"
+            art.write_bytes(b"clean-build-artifact-bytes")
+            att_path = str(root / "attestation.json")
+            create_artifact_attestation([str(art)], att_path, release_version="v2.0.0", signing_key="secret-k")
+            self.assertTrue(verify_artifact_attestation(att_path, signing_key="secret-k")["valid"])
+            art.write_bytes(b"tampered-artifact-bytes")
+            self.assertFalse(verify_artifact_attestation(att_path, signing_key="secret-k")["valid"])
+
+            # 4. Triage & SLA breach detection
+            store = HistoryStore(db_path=str(root / "triage.db"))
+            store.upsert_triage("abc123def4567890", "demo", owner="alice", status="open", sla_due="2020-01-01")
+            rows = store.list_triage("demo")
+            self.assertEqual(len(rows), 1)
+            self.assertTrue(rows[0]["sla_breached"])
+
+            # 5. Rule Pack Manager (export, verify, install, ReDoS guard)
+            pack_path = str(root / "pack.json")
+            export_rule_pack(
+                name="laravel-extra",
+                version="1.0.0",
+                rules=[{"id": "no-dd", "severity": "Low", "extensions": [".php"], "pattern": r"\bdd\s*\("}],
+                output_path=pack_path,
+                signing_key="pack-key",
+            )
+            self.assertTrue(verify_rule_pack(pack_path, signing_key="pack-key")["valid"])
+            inst = install_rule_pack(pack_path, str(root), signing_key="pack-key")
+            self.assertEqual(inst["total_rules"], 1)
+            self.assertTrue((root / ".amamn.json").exists())
+
+            # 6. Monitor Drift & Alert Deduplication (local mock HTTP server)
+            class _Handler(web_ui.BaseHTTPRequestHandler):
+                def log_message(self, fmt, *a):
+                    return
+                def do_GET(self):
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/plain")
+                    self.end_headers()
+                    self.wfile.write(b"ok")
+
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+            port = srv.server_address[1]
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                from seven_tech_amamn.monitor import run_passive_monitor
+                url = f"http://127.0.0.1:{port}/"
+                db_m = str(root / "mon.db")
+                m1 = run_passive_monitor([url], {"127.0.0.1"}, db_path=db_m, release_version="v1.0", detect_drift=True)
+                self.assertTrue(m1["should_alert"])
+                # Second identical run should NOT re-alert (deduplicated!)
+                m2 = run_passive_monitor([url], {"127.0.0.1"}, db_path=db_m, release_version="v1.0", detect_drift=True)
+                self.assertFalse(m2["should_alert"])
+                self.assertFalse(m2["drift"][0]["drift_detected"])
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

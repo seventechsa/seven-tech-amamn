@@ -5,6 +5,7 @@ from pathlib import Path
 
 from . import __version__
 from .access_matrix import extract_access_matrix, generate_laravel_security_tests
+from .artifact_verifier import create_artifact_attestation, verify_artifact_attestation
 from .asvs_checklist import evaluate_asvs_checklist
 from .autofix import apply_proposals, generate_autofix_proposals
 from .baseline import filter_against_baseline, save_baseline
@@ -16,6 +17,7 @@ from .evidence_bundle import create_release_evidence_bundle, verify_release_evid
 from .history_store import HistoryStore
 from .policy import PRESETS
 from .registry import DEFAULT_REGISTRY
+from .rule_packs import install_rule_pack, verify_rule_pack
 from .monitor import run_passive_monitor
 from .notifications import send_webhook_notification
 from .onboarding import init_project, run_doctor
@@ -64,6 +66,7 @@ def build_parser() -> argparse.ArgumentParser:
     scan_p.add_argument("--jobs", type=int, default=4, help="عدد الخيوط المتوازية المحدودة (1-8، الافتراضي: 4)")
     scan_p.add_argument("--no-cache", action="store_true", help="تعطيل كاش SAST المحلي لكل ملف")
     scan_p.add_argument("--suppressions", help="مسار ملف الاستثناءات المحكومة (.amamn-suppressions.json)")
+    scan_p.add_argument("--vex", help="مسار ملف OpenVEX لتبرير CVEs غير المؤثرة (not_affected)")
     scan_p.add_argument("--preset", choices=sorted(PRESETS.keys()), help="قالب جاهز (laravel-release | agency-report | ci-pr | student-learning)")
     scan_p.add_argument("--policy", dest="policy_path", help="مسار ملف Policy-as-Code (JSON/YAML)")
     scan_p.add_argument("--timeout", type=float, dest="timeout_seconds", help="مهلة قصوى للفحص بالثواني")
@@ -169,8 +172,35 @@ def build_parser() -> argparse.ArgumentParser:
     mon_p = subparsers.add_parser("monitor", help="مراقبة دفاعية سلبية بعد النشر (HTTP/TLS/CSP/CORS) ضمن allowlist صريح")
     mon_p.add_argument("--url", action="append", required=True, help="رابط للمراقبة (يمكن تكراره)")
     mon_p.add_argument("--allowlist", required=True, help="قائمة النطاقات المصرح بمراقبتها مفصولة بفاصلة")
+    mon_p.add_argument("--detect-drift", action="store_true", help="اكتشاف الانحراف (Drift) مقارنة بآخر لقطة ومنع تكرار التنبيهات")
+    mon_p.add_argument("--release-version", default="", help="ربط لقطة المراقبة برقم الإصدار")
+    mon_p.add_argument("--db-path", help="مسار مخصص لقاعدة بيانات SQLite")
     mon_p.add_argument("--webhook-url", help="رابط Slack/Discord/Webhook لإرسال ملخص المراقبة (metadata فقط)")
     mon_p.add_argument("--fail-on", choices=["Critical", "High", "Medium", "Low"])
+
+    # Phase 2 commands: attest, verify-artifact, triage, rule-pack
+    att_p = subparsers.add_parser("attest", help="توليد شهادة Provenance/Attestation بـ SHA-256 لملفات البناء")
+    att_p.add_argument("artifacts", nargs="+", help="مسار ملف/ملفات البناء")
+    att_p.add_argument("--out", required=True, help="مسار حفظ ملف الـ Attestation JSON")
+    att_p.add_argument("--release", default="unversioned", help="رقم الإصدار")
+
+    va_p = subparsers.add_parser("verify-artifact", help="التحقق من تكامل وتوقيع ملفات البناء مقابل Attestation")
+    va_p.add_argument("attestation_file", help="مسار ملف الـ Attestation JSON")
+
+    tr_p = subparsers.add_parser("triage", help="إدارة فرز الملاحظات (تعيين مالك، حالة، وSLA)")
+    tr_p.add_argument("--list", action="store_true", dest="list_all", help="عرض جميع سجلات الفرز وSLA")
+    tr_p.add_argument("--project", default="", help="اسم المشروع")
+    tr_p.add_argument("--fingerprint", help="بصمة الملاحظة (16 محرفاً)")
+    tr_p.add_argument("--owner", default="", help="المالك المسؤول")
+    tr_p.add_argument("--status", choices=["open", "in_progress", "resolved", "waived"], default="open")
+    tr_p.add_argument("--sla-due", default="", help="تاريخ استحقاق SLA (YYYY-MM-DD)")
+    tr_p.add_argument("--note", default="")
+    tr_p.add_argument("--db-path", help="مسار مخصص لقاعدة بيانات SQLite")
+
+    rp_p = subparsers.add_parser("rule-pack", help="التحقق من أو تثبيت حزم القواعد الموقّعة والمؤرشفة")
+    rp_p.add_argument("action", choices=["verify", "install"])
+    rp_p.add_argument("pack_file", help="مسار ملف حزمة القواعد JSON")
+    rp_p.add_argument("--path", default=".", help="مسار المشروع عند التثبيت")
 
     # install-hook & pre-commit subcommands
     hook_p = subparsers.add_parser("install-hook", help="تثبيت حارس Git Pre-Commit Hook لفحص الملفات المجهّزة تلقائياً")
@@ -284,11 +314,17 @@ def main(argv=None) -> None:
     if args.command == "monitor":
         allow = {h.strip() for h in args.allowlist.split(",") if h.strip()}
         try:
-            summary = run_passive_monitor(args.url, allow)
+            summary = run_passive_monitor(
+                args.url,
+                allow,
+                db_path=args.db_path,
+                release_version=args.release_version,
+                detect_drift=args.detect_drift,
+            )
         except Exception as exc:
             print(f"خطأ: {exc}", file=sys.stderr)
             sys.exit(1)
-        if args.webhook_url:
+        if args.webhook_url and (not args.detect_drift or summary.get("should_alert", True)):
             send_webhook_notification(args.webhook_url, summary, project_name="Post-Deploy Monitor")
         print(json.dumps(summary, ensure_ascii=False, indent=2))
         if args.fail_on:
@@ -296,6 +332,41 @@ def main(argv=None) -> None:
             f_objs = [_F(**f) for f in summary["findings"]]
             if exceeds_fail_threshold(f_objs, args.fail_on):
                 sys.exit(2)
+        sys.exit(0)
+
+    if args.command == "attest":
+        doc = create_artifact_attestation(args.artifacts, args.out, release_version=args.release)
+        print(json.dumps(doc, ensure_ascii=False, indent=2))
+        sys.exit(0)
+
+    if args.command == "verify-artifact":
+        res = verify_artifact_attestation(args.attestation_file)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        sys.exit(0 if res["valid"] else 2)
+
+    if args.command == "triage":
+        store = HistoryStore(db_path=args.db_path)
+        if args.list_all or not args.fingerprint:
+            print(json.dumps(store.list_triage(args.project or None), ensure_ascii=False, indent=2))
+        else:
+            rec = store.upsert_triage(
+                fingerprint=args.fingerprint,
+                project_label=args.project or "default",
+                owner=args.owner,
+                status=args.status,
+                sla_due=args.sla_due,
+                note=args.note,
+            )
+            print(json.dumps(rec, ensure_ascii=False, indent=2))
+        sys.exit(0)
+
+    if args.command == "rule-pack":
+        if args.action == "verify":
+            res = verify_rule_pack(args.pack_file)
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            sys.exit(0 if res["valid"] else 2)
+        res = install_rule_pack(args.pack_file, args.path)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
         sys.exit(0)
 
     if args.command == "install-hook":
@@ -385,6 +456,7 @@ def main(argv=None) -> None:
                     suppressions_path=args.suppressions,
                     preset=args.preset,
                     policy_path=args.policy_path,
+                    vex_path=args.vex,
                     timeout_seconds=args.timeout_seconds,
                 )
             )
@@ -489,6 +561,7 @@ def main(argv=None) -> None:
                 sbom=sbom_doc,
                 asvs=asvs_doc,
                 release_approval=approval,
+                vex_applied=scan_res.vex_applied,
             )
         if args.webhook_url:
             send_webhook_notification(args.webhook_url, summary, project_name=args.project_name)
