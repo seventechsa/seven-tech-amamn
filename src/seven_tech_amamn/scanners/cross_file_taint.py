@@ -1,11 +1,10 @@
-import os
 import re
 from pathlib import Path
-from typing import Dict, List, Set, Tuple
+from typing import Dict, List, Sequence, Set, Tuple
 
+from ..context import ScanContext
 from ..models import Finding
 from .php_taint import SANITIZER_RE, TAINT_SINKS, TAINT_SOURCE_RE, _extract_php_functions
-from .sast_scanner import IGNORED_DIRS, MAX_FILE_BYTES
 
 CLASS_DEF_RE = re.compile(r"\bclass\s+([A-Za-z_]\w*)\b")
 METHOD_SIG_RE = re.compile(r"\bfunction\s+([a-zA-Z_]\w*)\s*\(([^)]*)\)")
@@ -49,31 +48,12 @@ def _index_sink_methods(php_files: List[Tuple[str, str]]) -> Dict[str, List[Tupl
     return sink_methods
 
 
-def scan_cross_file_php_taint(project_path: str) -> List[Finding]:
+def scan_cross_file_php_taint_files(php_files: Sequence[Tuple[str, str]]) -> List[Finding]:
     """
     Two-pass Cross-File (Inter-procedural) PHP Taint Analyzer:
     Pass 1: Index methods whose parameters flow into SQL/Command/File/Unserialize sinks.
     Pass 2: Detect callers in other files passing tainted $request/$_GET/$_POST args into them.
     """
-    root = Path(project_path).resolve()
-    if not root.exists() or not root.is_dir():
-        return []
-
-    php_files: List[Tuple[str, str]] = []
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in IGNORED_DIRS]
-        for fname in filenames:
-            if not fname.endswith(".php") or fname.endswith(".blade.php"):
-                continue
-            fpath = Path(dirpath) / fname
-            try:
-                if fpath.stat().st_size > MAX_FILE_BYTES:
-                    continue
-                content = fpath.read_text(encoding="utf-8", errors="ignore")
-            except OSError:
-                continue
-            php_files.append((str(fpath.relative_to(root)), content))
-
     sink_methods = _index_sink_methods(php_files)
     if not sink_methods:
         return []
@@ -136,3 +116,23 @@ def scan_cross_file_php_taint(project_path: str) -> List[Finding]:
                             )
 
     return findings
+
+
+def scan_cross_file_php_taint_context(ctx: ScanContext) -> List[Finding]:
+    """Run the inter-file analysis over a shared, symlink-safe snapshot."""
+    php_files: List[Tuple[str, str]] = []
+    for entry in ctx.files_with_extensions({".php"}):
+        if entry.rel_path.endswith(".blade.php"):
+            continue
+        content = ctx.read_text(entry)
+        if content is not None:
+            php_files.append((entry.rel_path, content))
+    return scan_cross_file_php_taint_files(php_files)
+
+
+def scan_cross_file_php_taint(project_path: str) -> List[Finding]:
+    """Backward-compatible path API for callers outside the coordinator."""
+    root = Path(project_path).resolve()
+    if not root.exists() or not root.is_dir():
+        return []
+    return scan_cross_file_php_taint_context(ScanContext(project_path))

@@ -12,7 +12,7 @@ from typing import Any, Dict, Optional, Set
 from .asvs_checklist import evaluate_asvs_checklist
 from .autofix import generate_autofix_proposals
 from .benchmark import run_benchmark
-from .engine import run_all_scanners
+from .coordinator import ScanRequest, scan
 from .history_store import HistoryStore
 from .i18n import localize_finding
 from .reporting import build_summary, export_html, export_sarif
@@ -240,7 +240,13 @@ class AuditorRequestHandler(BaseHTTPRequestHandler):
                 self._send_json({"error": "No scan results to export yet."}, HTTPStatus.BAD_REQUEST)
                 return
             with tempfile.NamedTemporaryFile(suffix=".sarif", delete=True) as tmp:
-                export_sarif(state["findings"], tmp.name)
+                export_sarif(
+                    state["findings"],
+                    tmp.name,
+                    scan_scope=state["summary"].get("scan_scope", "full"),
+                    is_partial=bool(state["summary"].get("is_partial")),
+                    base_ref=state["summary"].get("base_ref"),
+                )
                 data = Path(tmp.name).read_bytes()
             self._send_file_bytes(data, "application/sarif+json; charset=utf-8", "seven-tech-amamn-report.sarif")
             return
@@ -325,18 +331,29 @@ class AuditorRequestHandler(BaseHTTPRequestHandler):
             return
 
         try:
-            findings = run_all_scanners(
-                target_url=target_url,
-                project_path=project_path,
-                offline=offline,
-                skip_git=skip_git,
-                profile=profile,
+            scan_res = scan(
+                ScanRequest(
+                    target_url=target_url,
+                    project_path=project_path,
+                    offline=offline,
+                    skip_git=skip_git,
+                    profile=profile,
+                )
             )
-            summary = build_summary(target_url, project_path, findings)
+            findings = scan_res.findings
+            summary = build_summary(
+                target_url,
+                project_path,
+                findings,
+                scanner_telemetry=[item.to_telemetry_dict() for item in scan_res.telemetry],
+                scan_scope=scan_res.scope,
+                is_partial=scan_res.is_partial,
+                base_ref=scan_res.base_ref,
+            )
             state["summary"] = summary
             state["findings"] = findings
             state["project_path"] = project_path
-            if HISTORY_STORE:
+            if HISTORY_STORE and not scan_res.is_partial:
                 HISTORY_STORE.record_scan(summary)
             response_summary = dict(summary)
             if lang == "en":

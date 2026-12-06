@@ -2,6 +2,7 @@ import re
 from pathlib import Path
 from typing import List, Tuple
 
+from ..context import ScanContext
 from ..models import Finding
 
 METHOD_DEF_RE = re.compile(
@@ -39,55 +40,55 @@ def _extract_method_blocks(content: str) -> List[Tuple[str, str, int, str]]:
     return blocks
 
 
-def audit_authorization(project_path: str) -> List[Finding]:
-    root = Path(project_path).resolve()
+def audit_authorization_context(ctx: ScanContext) -> List[Finding]:
+    """Audit Laravel controller and route authorization using the shared snapshot."""
     findings: List[Finding] = []
 
-    controllers_dir = root / "app" / "Http" / "Controllers"
-    if controllers_dir.exists() and controllers_dir.is_dir():
-        for ctrl_file in sorted(controllers_dir.rglob("*.php")):
-            try:
-                content = ctrl_file.read_text(encoding="utf-8", errors="ignore")
-            except OSError:
+    ctrl_entries = sorted(
+        (
+            e
+            for e in ctx.files_with_extensions({".php"})
+            if e.rel_path.replace("\\", "/").startswith("app/Http/Controllers/")
+        ),
+        key=lambda e: e.rel_path,
+    )
+    for entry in ctrl_entries:
+        content = ctx.read_text(entry)
+        if content is None or CONTROLLER_AUTHZ_RE.search(content):
+            continue
+
+        for method_name, params, line_no, body in _extract_method_blocks(content):
+            if "auditor-ignore" in body:
+                continue
+            req_match = CUSTOM_FORM_REQUEST_RE.search(params)
+            if req_match and req_match.group(1) not in STANDARD_REQUEST_NAMES:
+                continue
+            if AUTHZ_CALL_RE.search(body):
                 continue
 
-            if CONTROLLER_AUTHZ_RE.search(content):
-                continue
-
-            rel = str(ctrl_file.relative_to(root))
-            for method_name, params, line_no, body in _extract_method_blocks(content):
-                if "auditor-ignore" in body:
-                    continue
-                # If a custom FormRequest is used, Laravel FormRequest::authorize() may handle authz
-                req_match = CUSTOM_FORM_REQUEST_RE.search(params)
-                if req_match and req_match.group(1) not in STANDARD_REQUEST_NAMES:
-                    continue
-                if AUTHZ_CALL_RE.search(body):
-                    continue
-
-                findings.append(
-                    Finding(
-                        module="authz",
-                        check="laravel-missing-explicit-authz",
-                        severity="Medium",
-                        cwe="CWE-862",
-                        owasp="A01:2021-Broken Access Control",
-                        message=f"الدالة {method_name}() في {ctrl_file.name} لا تحتوي على تحقق صلاحيات صريح (authorize/Gate/ownership check) — راجع احتمالية IDOR.",
-                        recommendation="أضف $this->authorize(...) أو Policy أو تحقق ملكية السجل (مثل where('user_id', auth()->id()))، أو استخدم FormRequest مع authorize().",
-                        location=rel,
-                        line=line_no,
-                    )
+            findings.append(
+                Finding(
+                    module="authz",
+                    check="laravel-missing-explicit-authz",
+                    severity="Medium",
+                    cwe="CWE-862",
+                    owasp="A01:2021-Broken Access Control",
+                    message=f"الدالة {method_name}() في {entry.abs_path.name} لا تحتوي على تحقق صلاحيات صريح (authorize/Gate/ownership check) — راجع احتمالية IDOR.",
+                    recommendation="أضف $this->authorize(...) أو Policy أو تحقق ملكية السجل (مثل where('user_id', auth()->id()))، أو استخدم FormRequest مع authorize().",
+                    location=entry.rel_path,
+                    line=line_no,
                 )
+            )
 
     # Check routes/web.php and routes/api.php for unprotected admin/mutating routes
     for route_rel in ("routes/web.php", "routes/api.php"):
-        rfile = root / route_rel
-        if not rfile.exists():
+        rfile = ctx.get_file(route_rel)
+        text = ctx.read_text(rfile) if rfile else None
+        if text is None:
             continue
-        lines = rfile.read_text(encoding="utf-8", errors="ignore").splitlines()
         in_auth_group = False
         brace_depth = 0
-        for line_no, line in enumerate(lines, start=1):
+        for line_no, line in enumerate(text.splitlines(), start=1):
             stripped = line.strip()
             if stripped.startswith(("//", "#", "/*", "*")):
                 continue
@@ -119,3 +120,11 @@ def audit_authorization(project_path: str) -> List[Finding]:
                     )
 
     return findings
+
+
+def audit_authorization(project_path: str) -> List[Finding]:
+    """Backward-compatible path API for callers outside the coordinator."""
+    root = Path(project_path).resolve()
+    if not root.exists() or not root.is_dir():
+        return []
+    return audit_authorization_context(ScanContext(project_path))

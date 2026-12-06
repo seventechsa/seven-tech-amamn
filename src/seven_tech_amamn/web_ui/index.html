@@ -511,6 +511,7 @@
     </section>
 
     <section id="resultsArea" class="hidden">
+      <div id="partialBanner" class="hidden" role="alert" style="margin:0 0 14px;padding:12px 14px;border:1px solid #d97706;border-radius:10px;background:#fffbeb;color:#92400e;font-weight:700;"></div>
       <div id="kpiGrid" class="kpi-grid"></div>
 
       <div class="panel">
@@ -656,6 +657,13 @@
       activeModule = "ALL";
       document.getElementById("emptyState").classList.add("hidden");
       document.getElementById("resultsArea").classList.remove("hidden");
+      const partialBanner = document.getElementById("partialBanner");
+      if (data.is_partial) {
+        partialBanner.textContent = I18N[uiLang].partialNotice;
+        partialBanner.classList.remove("hidden");
+      } else {
+        partialBanner.classList.add("hidden");
+      }
 
       const scoreColor = data.security_score >= 80 ? "#15803d" : (data.security_score >= 50 ? "#b45309" : "#b91c1c");
       const s = data.by_severity;
@@ -933,6 +941,7 @@
         emptyState: "أدخل مسار مشروعك المحلي أو رابط الموقع ثم اضغط «بدء الفحص الدفاعي» لعرض التقرير التفاعلي.",
         allChip: "الكل", scoreLbl: "درجة الأمان", totalCases: "إجمالي الحالات",
         noMatch: "لا توجد ملاحظات مطابقة للفلتر الحالي.",
+        partialNotice: "⚠️ تغطية جزئية: لا تمثل هذه الدرجة تقييماً كاملاً للمشروع (تعذر أحد الكواشف أو فحص تزايدي).",
       },
       en: {
         dir: "ltr", toggle: "عربي",
@@ -963,6 +972,7 @@
         emptyState: "Enter a local project path or target URL, then click 'Run Security Audit' to view the interactive report.",
         allChip: "All", scoreLbl: "Security Score", totalCases: "Total Cases",
         noMatch: "No findings match the current filter.",
+        partialNotice: "⚠️ Partial coverage: this score is not a full-project assessment (scanner error or delta scan).",
       },
     };
     document.getElementById("btnToggleLang").addEventListener("click", () => {

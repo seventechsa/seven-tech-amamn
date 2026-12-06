@@ -1,11 +1,10 @@
 import json
-import os
 import re
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Pattern, Tuple
 
+from ..context import ScanContext
 from ..models import Finding
-from .sast_scanner import IGNORED_DIRS, MAX_FILE_BYTES
 
 
 def _parse_simple_yaml_rules(text: str) -> List[Dict[str, Any]]:
@@ -69,13 +68,13 @@ def _is_safe_regex(pattern_str: str) -> bool:
     return True
 
 
-def scan_with_custom_rules(project_path: str) -> List[Finding]:
-    rules = load_custom_rules(project_path)
-    if not rules:
-        return []
+CompiledCustomRule = Tuple[str, str, str, str, set[str], Pattern[str], str, str]
 
-    root = Path(project_path).resolve()
-    compiled = []
+
+def compile_custom_rules(project_path: str) -> List[CompiledCustomRule]:
+    """Load and compile project policy once for reuse across source files."""
+    rules = load_custom_rules(project_path)
+    compiled: List[CompiledCustomRule] = []
     for r in rules:
         pattern_str = r.get("pattern")
         if not pattern_str or not isinstance(pattern_str, str) or not _is_safe_regex(pattern_str):
@@ -84,7 +83,7 @@ def scan_with_custom_rules(project_path: str) -> List[Finding]:
             regex = re.compile(pattern_str)
         except re.error:
             continue
-        exts = set(r.get("extensions") or [])
+        exts = {str(e).lower() for e in (r.get("extensions") or [])}
         compiled.append(
             (
                 str(r.get("id", "custom-rule")),
@@ -97,40 +96,64 @@ def scan_with_custom_rules(project_path: str) -> List[Finding]:
                 str(r.get("recommendation", "راجع سياسة الأمان الداخلية للمشروع.")),
             )
         )
+    return compiled
+
+
+def scan_custom_rules_file(
+    content: str, rel_path: str, rules: List[CompiledCustomRule]
+) -> List[Finding]:
+    """Evaluate already-validated custom rules against one source file."""
+    findings: List[Finding] = []
+    ext = Path(rel_path).suffix.lower()
+    for line_no, line in enumerate(content.splitlines(), start=1):
+        if "auditor-ignore" in line:
+            continue
+        bounded = line[:MAX_LINE_SCAN_LEN]
+        for rid, sev, cwe, owasp, exts, regex, msg, rec in rules:
+            if exts and ext not in exts:
+                continue
+            if regex.search(bounded):
+                findings.append(
+                    Finding(
+                        module="custom",
+                        check=rid,
+                        severity=sev,
+                        cwe=cwe,
+                        owasp=owasp,
+                        message=msg,
+                        recommendation=rec,
+                        location=rel_path,
+                        line=line_no,
+                    )
+                )
+    return findings
+
+
+def scan_with_custom_rules_context(ctx: ScanContext) -> List[Finding]:
+    """Evaluate custom policy using the coordinator's shared file snapshot."""
+    compiled = compile_custom_rules(str(ctx.root))
+    if not compiled:
+        return []
+
+    if all(bool(r[4]) for r in compiled):
+        target_exts: set[str] = set()
+        for r in compiled:
+            target_exts.update(r[4])
+        entries = ctx.files_with_extensions(target_exts)
+    else:
+        entries = ctx.files
 
     findings: List[Finding] = []
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in IGNORED_DIRS]
-        for filename in filenames:
-            fpath = Path(dirpath) / filename
-            ext = fpath.suffix.lower()
-            try:
-                if fpath.stat().st_size > MAX_FILE_BYTES:
-                    continue
-                content = fpath.read_text(encoding="utf-8", errors="ignore")
-            except OSError:
-                continue
-
-            rel = str(fpath.relative_to(root))
-            for line_no, line in enumerate(content.splitlines(), start=1):
-                if "auditor-ignore" in line:
-                    continue
-                bounded = line[:MAX_LINE_SCAN_LEN]
-                for rid, sev, cwe, owasp, exts, regex, msg, rec in compiled:
-                    if exts and ext not in exts:
-                        continue
-                    if regex.search(bounded):
-                        findings.append(
-                            Finding(
-                                module="custom",
-                                check=rid,
-                                severity=sev,
-                                cwe=cwe,
-                                owasp=owasp,
-                                message=msg,
-                                recommendation=rec,
-                                location=rel,
-                                line=line_no,
-                            )
-                        )
+    for entry in entries:
+        content = ctx.read_text(entry)
+        if content is not None:
+            findings.extend(scan_custom_rules_file(content, entry.rel_path, compiled))
     return findings
+
+
+def scan_with_custom_rules(project_path: str) -> List[Finding]:
+    """Backward-compatible path API for callers outside the coordinator."""
+    root = Path(project_path).resolve()
+    if not root.exists() or not root.is_dir():
+        return []
+    return scan_with_custom_rules_context(ScanContext(project_path))

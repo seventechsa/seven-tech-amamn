@@ -53,6 +53,9 @@ def build_summary(
     findings: List[Finding],
     suppressed_by_baseline: int = 0,
     scanner_telemetry: Optional[List[Dict[str, Any]]] = None,
+    scan_scope: str = "full",
+    is_partial: bool = False,
+    base_ref: Optional[str] = None,
 ) -> Dict[str, Any]:
     severity_counts = Counter(f.severity for f in findings)
     module_counts = Counter(f.module for f in findings)
@@ -65,6 +68,9 @@ def build_summary(
         "security_score": score,
         "findings_count": len(findings),
         "suppressed_by_baseline": suppressed_by_baseline,
+        "scan_scope": scan_scope,
+        "is_partial": is_partial,
+        "base_ref": base_ref,
         "by_severity": {
             "Critical": severity_counts.get("Critical", 0),
             "High": severity_counts.get("High", 0),
@@ -96,7 +102,13 @@ def build_summary(
     return summary_doc
 
 
-def export_sarif(findings: List[Finding], output_path: str) -> None:
+def export_sarif(
+    findings: List[Finding],
+    output_path: str,
+    scan_scope: str = "full",
+    is_partial: bool = False,
+    base_ref: Optional[str] = None,
+) -> None:
     rules_map: Dict[str, Dict[str, Any]] = {}
     results: List[Dict[str, Any]] = []
 
@@ -128,21 +140,26 @@ def export_sarif(findings: List[Finding], output_path: str) -> None:
             }
         )
 
+    run_obj: Dict[str, Any] = {
+        "tool": {
+            "driver": {
+                "name": "SevenTechAmamn",
+                "version": __version__,
+                "rules": list(rules_map.values()),
+            }
+        },
+        "results": results,
+        "properties": {
+            "scanScope": scan_scope,
+            "isPartial": is_partial,
+            "baseRef": base_ref,
+        },
+    }
+
     sarif_doc = {
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "version": "2.1.0",
-        "runs": [
-            {
-                "tool": {
-                    "driver": {
-                        "name": "SevenTechAmamn",
-                        "version": __version__,
-                        "rules": list(rules_map.values()),
-                    }
-                },
-                "results": results,
-            }
-        ],
+        "runs": [run_obj],
     }
     Path(output_path).write_text(json.dumps(sarif_doc, ensure_ascii=False, indent=2), encoding="utf-8")
 
@@ -175,6 +192,11 @@ def export_html(
         "col_msg": "Finding" if is_en else "الملاحظة",
         "col_rec": "Remediation" if is_en else "التوصية الدفاعية",
         "print_btn": "Print / Save as PDF" if is_en else "طباعة / حفظ كـ PDF",
+        "partial": (
+            "Partial coverage: this score is not a full-project assessment."
+            if is_en
+            else "تغطية جزئية: لا تمثل هذه الدرجة تقييماً كاملاً للمشروع."
+        ),
     }
 
     score = summary["security_score"]
@@ -217,6 +239,11 @@ def export_html(
         else ""
     )
     by_sev = summary["by_severity"]
+    partial_notice = (
+        f'<div class="notice">{html.escape(labels["partial"])}</div>'
+        if summary.get("is_partial")
+        else ""
+    )
 
     asvs_section = ""
     if asvs and asvs.get("items"):
@@ -271,6 +298,7 @@ def export_html(
     .sev-low {{ background: #2563eb; }}
     .sev-info {{ background: #475569; }}
     .print-btn {{ background: #0f766e; color: #fff; border: none; border-radius: 8px; padding: 8px 14px; cursor: pointer; font-weight: 700; margin-top: 8px; }}
+    .notice {{ margin: 16px 0; padding: 12px 14px; border: 1px solid #d97706; border-radius: 8px; background: #fffbeb; color: #92400e; font-weight: 700; }}
     @media print {{
       body {{ background: #fff; padding: 0; }}
       .print-btn {{ display: none; }}
@@ -298,6 +326,8 @@ def export_html(
         <button class="print-btn" onclick="window.print()">{labels['print_btn']}</button>
       </div>
     </div>
+
+    {partial_notice}
 
     <div class="grid">
       <div class="card">Critical<strong>{by_sev['Critical']}</strong></div>
@@ -350,6 +380,13 @@ def format_console_summary(summary: Dict[str, Any], top_n: int = 15, lang: str =
         + " | ".join(f"{k}={v}" for k, v in mod.items() if v > 0),
         "-" * 64,
     ]
+    if summary.get("is_partial"):
+        lines.insert(
+            3,
+            "  WARNING: Partial coverage; score is not a full-project assessment."
+            if is_en
+            else "  تحذير: التغطية جزئية؛ لا تمثل الدرجة تقييماً كاملاً للمشروع.",
+        )
     priority = {"Critical": 0, "High": 1, "Medium": 2, "Low": 3, "Info": 4}
     sorted_findings = sorted(
         summary["findings"], key=lambda x: priority.get(x["severity"], 9)

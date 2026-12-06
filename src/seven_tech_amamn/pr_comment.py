@@ -5,7 +5,13 @@ from typing import Any, Dict
 def render_pr_comment(summary: Dict[str, Any], max_items: int = 10) -> str:
     score = summary["security_score"]
     sev = summary["by_severity"]
-    status = "✅ PASS" if sev["Critical"] == 0 and sev["High"] == 0 else "⚠️ ACTION REQUIRED"
+    is_partial = bool(summary.get("is_partial"))
+    if sev["Critical"] > 0 or sev["High"] > 0:
+        status = "⚠️ ACTION REQUIRED (PARTIAL)" if is_partial else "⚠️ ACTION REQUIRED"
+    elif is_partial:
+        status = "⚠️ PARTIAL COVERAGE"
+    else:
+        status = "✅ PASS"
 
     lines = [
         "<!-- seven-tech-amamn-pr-report -->",
@@ -13,11 +19,25 @@ def render_pr_comment(summary: Dict[str, Any], max_items: int = 10) -> str:
         "",
         f"**Security Score:** `{score} / 100` | **New Findings:** `{summary['findings_count']}` | **Suppressed by Baseline:** `{summary.get('suppressed_by_baseline', 0)}`",
         "",
-        "| Critical | High | Medium | Low | Info |",
-        "| :---: | :---: | :---: | :---: | :---: |",
-        f"| {sev['Critical']} | {sev['High']} | {sev['Medium']} | {sev['Low']} | {sev['Info']} |",
-        "",
     ]
+    if is_partial:
+        scope_label = summary.get("scan_scope", "delta")
+        base_ref = summary.get("base_ref")
+        ref_note = f" against `{base_ref}`" if base_ref else ""
+        lines.extend(
+            [
+                f"> ⚠️ **Partial coverage (`{scope_label}`{ref_note}):** This score does not represent a full-project security assessment.",
+                "",
+            ]
+        )
+    lines.extend(
+        [
+            "| Critical | High | Medium | Low | Info |",
+            "| :---: | :---: | :---: | :---: | :---: |",
+            f"| {sev['Critical']} | {sev['High']} | {sev['Medium']} | {sev['Low']} | {sev['Info']} |",
+            "",
+        ]
+    )
 
     priority = {"Critical": 0, "High": 1, "Medium": 2, "Low": 3, "Info": 4}
     top = sorted(summary.get("findings", []), key=lambda x: priority.get(x["severity"], 9))[:max_items]

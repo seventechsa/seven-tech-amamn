@@ -2,19 +2,20 @@ import re
 from pathlib import Path
 from typing import List
 
+from ..context import ScanContext
 from ..models import Finding
 
 
-def audit_infra_configs(project_path: str) -> List[Finding]:
-    root = Path(project_path).resolve()
+def audit_infra_configs_context(ctx: ScanContext) -> List[Finding]:
+    """Audit IaC & deployment configs using the shared symlink-safe snapshot."""
     findings: List[Finding] = []
 
     # 1. Apache .htaccess checks (root and public/)
     for rel_path in (".htaccess", "public/.htaccess"):
-        ht = root / rel_path
-        if not ht.exists() or not ht.is_file():
+        ht = ctx.get_file(rel_path)
+        content = ctx.read_text(ht) if ht else None
+        if content is None:
             continue
-        content = ht.read_text(encoding="utf-8", errors="ignore")
 
         if not re.search(r"(?i)Options\s+[^\n]*-Indexes", content):
             findings.append(
@@ -45,9 +46,10 @@ def audit_infra_configs(project_path: str) -> List[Finding]:
             )
 
     # 2. Dockerfile checks
-    dockerfile = root / "Dockerfile"
-    if dockerfile.exists() and dockerfile.is_file():
-        lines = dockerfile.read_text(encoding="utf-8", errors="ignore").splitlines()
+    dockerfile = ctx.get_file("Dockerfile")
+    docker_text = ctx.read_text(dockerfile) if dockerfile else None
+    if docker_text is not None:
+        lines = docker_text.splitlines()
         has_non_root_user = any(
             re.match(r"(?i)^\s*USER\s+(?!root\b|0\b)\S+", ln) for ln in lines
         )
@@ -82,11 +84,11 @@ def audit_infra_configs(project_path: str) -> List[Finding]:
 
     # 3. docker-compose.yml / compose.yml checks
     for cname in ("docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"):
-        cfile = root / cname
-        if not cfile.exists() or not cfile.is_file():
+        cfile = ctx.get_file(cname)
+        ctext = ctx.read_text(cfile) if cfile else None
+        if ctext is None:
             continue
-        lines = cfile.read_text(encoding="utf-8", errors="ignore").splitlines()
-        for line_no, ln in enumerate(lines, start=1):
+        for line_no, ln in enumerate(ctext.splitlines(), start=1):
             if ln.strip().startswith("#"):
                 continue
             if re.search(r"['\"]?(0\.0\.0\.0:)?(3306|5432|6379|27017):\s*(3306|5432|6379|27017)", ln):
@@ -118,14 +120,15 @@ def audit_infra_configs(project_path: str) -> List[Finding]:
                     )
                 )
 
-    # 4. Kubernetes manifests (*.yml / *.yaml containing apiVersion + kind)
-    for yfile in sorted(root.rglob("*.y*ml")):
-        if any(p in yfile.parts for p in (".git", "node_modules", "vendor", ".venv", "venv")):
+    # 4 & 5. Kubernetes manifests & GitHub Actions Workflows (*.yml / *.yaml)
+    yaml_entries = sorted(ctx.files_with_extensions({".yml", ".yaml"}), key=lambda e: e.rel_path)
+    for entry in yaml_entries:
+        if entry.size > 256 * 1024:
             continue
-        if yfile.is_symlink() or not yfile.is_file() or yfile.stat().st_size > 256 * 1024:
+        text = ctx.read_text(entry)
+        if text is None:
             continue
-        rel = str(yfile.relative_to(root))
-        text = yfile.read_text(encoding="utf-8", errors="ignore")
+        rel = entry.rel_path
         lines = text.splitlines()
 
         if "apiVersion:" in text and "kind:" in text:
@@ -176,8 +179,8 @@ def audit_infra_configs(project_path: str) -> List[Finding]:
                         )
                     )
 
-        # 5. GitHub Actions Workflows (.github/workflows/*.yml)
-        if ".github" in yfile.parts and "workflows" in yfile.parts:
+        parts = Path(rel).parts
+        if ".github" in parts and "workflows" in parts:
             for line_no, ln in enumerate(lines, start=1):
                 s = ln.strip()
                 if s.startswith("#") or "auditor-ignore" in s:
@@ -212,13 +215,15 @@ def audit_infra_configs(project_path: str) -> List[Finding]:
                     )
 
     # 6. Terraform (*.tf)
-    for tffile in sorted(root.rglob("*.tf")):
-        if any(p in tffile.parts for p in (".git", ".terraform", "node_modules", "vendor")):
+    tf_entries = sorted(ctx.files_with_extensions({".tf"}), key=lambda e: e.rel_path)
+    for entry in tf_entries:
+        if ".terraform" in Path(entry.rel_path).parts or entry.size > 256 * 1024:
             continue
-        if tffile.is_symlink() or not tffile.is_file() or tffile.stat().st_size > 256 * 1024:
+        text = ctx.read_text(entry)
+        if text is None:
             continue
-        rel = str(tffile.relative_to(root))
-        for line_no, ln in enumerate(tffile.read_text(encoding="utf-8", errors="ignore").splitlines(), start=1):
+        rel = entry.rel_path
+        for line_no, ln in enumerate(text.splitlines(), start=1):
             s = ln.strip()
             if s.startswith(("#", "//")) or "auditor-ignore" in s:
                 continue
@@ -252,3 +257,11 @@ def audit_infra_configs(project_path: str) -> List[Finding]:
                 )
 
     return findings
+
+
+def audit_infra_configs(project_path: str) -> List[Finding]:
+    """Backward-compatible path API for callers outside the coordinator."""
+    root = Path(project_path).resolve()
+    if not root.exists() or not root.is_dir():
+        return []
+    return audit_infra_configs_context(ScanContext(project_path))

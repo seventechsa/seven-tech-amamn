@@ -1,4 +1,5 @@
 import os
+import threading
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
@@ -39,6 +40,8 @@ class ScannerResult:
     findings_count: int
     error: Optional[str] = None
     findings: List[Finding] = field(default_factory=list)
+    coverage: str = "full"  # full | delta | skipped
+    reason: Optional[str] = None
 
     def to_telemetry_dict(self) -> Dict[str, Any]:
         return {
@@ -47,6 +50,8 @@ class ScannerResult:
             "duration_ms": round(self.duration_ms, 2),
             "findings_count": self.findings_count,
             "error": self.error,
+            "coverage": self.coverage,
+            "reason": self.reason,
         }
 
 
@@ -61,7 +66,12 @@ class ScanContext:
         self.max_file_bytes: int = max_file_bytes
         self.files: List[FileEntry] = []
         self._by_ext: Dict[str, List[FileEntry]] = {}
+        self._by_rel: Dict[str, FileEntry] = {}
         self._text_cache: Dict[str, str] = {}
+        self._text_cache_lock = threading.RLock()
+        self._text_read_locks: Dict[str, Any] = {}
+        self._text_reads = 0
+        self._text_cache_hits = 0
         self._index()
 
     def _index(self) -> None:
@@ -84,6 +94,11 @@ class ScanContext:
                 entry = FileEntry(rel_path=rel, abs_path=fpath, ext=ext, size=st.st_size)
                 self.files.append(entry)
                 self._by_ext.setdefault(ext, []).append(entry)
+                self._by_rel[rel.replace("\\", "/")] = entry
+
+    def get_file(self, rel_path: str) -> Optional[FileEntry]:
+        """O(1) symlink-safe lookup of an indexed project file by relative path."""
+        return self._by_rel.get(rel_path.replace("\\", "/"))
 
     def files_with_extensions(self, extensions: Set[str]) -> List[FileEntry]:
         out: List[FileEntry] = []
@@ -94,12 +109,34 @@ class ScanContext:
     def read_text(self, entry: FileEntry) -> Optional[str]:
         if entry.size > self.max_file_bytes:
             return None
-        cached = self._text_cache.get(entry.rel_path)
-        if cached is not None:
-            return cached
-        try:
-            text = entry.abs_path.read_text(encoding="utf-8", errors="ignore")
-        except OSError:
-            return None
-        self._text_cache[entry.rel_path] = text
-        return text
+        # Scanners may share this snapshot from worker threads. A per-file
+        # lock avoids duplicate reads without serialising reads of other files.
+        with self._text_cache_lock:
+            cached = self._text_cache.get(entry.rel_path)
+            if cached is not None:
+                self._text_cache_hits += 1
+                return cached
+            read_lock = self._text_read_locks.setdefault(entry.rel_path, threading.Lock())
+
+        with read_lock:
+            with self._text_cache_lock:
+                cached = self._text_cache.get(entry.rel_path)
+                if cached is not None:
+                    self._text_cache_hits += 1
+                    return cached
+            try:
+                text = entry.abs_path.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                return None
+            with self._text_cache_lock:
+                self._text_cache[entry.rel_path] = text
+                self._text_reads += 1
+            return text
+
+    def cache_metrics(self) -> Dict[str, int]:
+        """Return source-text reuse counters for scan telemetry."""
+        with self._text_cache_lock:
+            return {
+                "workspace_text_reads": self._text_reads,
+                "workspace_text_cache_hits": self._text_cache_hits,
+            }

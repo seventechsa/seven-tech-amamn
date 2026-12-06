@@ -12,18 +12,18 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 from . import __version__
 from .context import ScanContext, ScannerResult
 from .models import Finding
-from .scanners.authz_auditor import audit_authorization
-from .scanners.cross_file_taint import scan_cross_file_php_taint
-from .scanners.custom_rules import scan_with_custom_rules
-from .scanners.frameworks_auditor import audit_multi_frameworks
-from .scanners.frontend_auditor import audit_frontend_templates
+from .scanners.authz_auditor import audit_authorization_context
+from .scanners.cross_file_taint import scan_cross_file_php_taint_context
+from .scanners.custom_rules import scan_with_custom_rules_context
+from .scanners.frameworks_auditor import audit_multi_frameworks_context
+from .scanners.frontend_auditor import audit_frontend_templates_context
 from .scanners.git_scanner import scan_git_history
 from .scanners.http_auditor import audit_http_headers
 from .scanners.hygiene_checker import check_project_hygiene
-from .scanners.infra_auditor import audit_infra_configs
-from .scanners.laravel_auditor import audit_laravel_project
+from .scanners.infra_auditor import audit_infra_configs_context
+from .scanners.laravel_auditor import audit_laravel_project_context
 from .scanners.openapi_auditor import audit_openapi_specs
-from .scanners.php_taint import scan_php_taint_directory
+from .scanners.php_taint import scan_php_taint_context
 from .scanners.production_auditor import audit_production_readiness
 from .scanners.sast_scanner import SCAN_EXTENSIONS, scan_source_content
 from .scanners.sca_scanner import scan_dependencies
@@ -76,6 +76,15 @@ class ScanResult:
     metrics: Dict[str, Any]
     suppressed_count: int = 0
     strict_failed: bool = False
+    scope: str = "full"  # full | delta
+    base_ref: Optional[str] = None
+
+    @property
+    def is_partial(self) -> bool:
+        """True when results cannot represent a full-project assessment."""
+        return self.scope != "full" or any(
+            item.status == "error" or item.coverage == "delta" for item in self.telemetry
+        )
 
 
 def _get_sast_cache_path(cache_dir: Optional[str] = None) -> Path:
@@ -156,15 +165,36 @@ def _deterministic_sort(findings: List[Finding]) -> List[Finding]:
     )
 
 
-def _run_isolated(name: str, fn: Callable[[], List[Finding]]) -> ScannerResult:
+def _run_isolated(
+    name: str,
+    fn: Callable[[], List[Finding]],
+    coverage: str = "full",
+    reason: Optional[str] = None,
+) -> ScannerResult:
     t0 = time.perf_counter()
     try:
         items = fn()
         dt = (time.perf_counter() - t0) * 1000.0
-        return ScannerResult(name=name, status="ok", duration_ms=dt, findings_count=len(items), findings=items)
+        return ScannerResult(
+            name=name,
+            status="ok",
+            duration_ms=dt,
+            findings_count=len(items),
+            findings=items,
+            coverage=coverage,
+            reason=reason,
+        )
     except Exception as exc:
         dt = (time.perf_counter() - t0) * 1000.0
-        return ScannerResult(name=name, status="error", duration_ms=dt, findings_count=0, error=str(exc))
+        return ScannerResult(
+            name=name,
+            status="error",
+            duration_ms=dt,
+            findings_count=0,
+            error=str(exc),
+            coverage=coverage,
+            reason=reason,
+        )
 
 
 def scan(request: ScanRequest) -> ScanResult:
@@ -173,12 +203,16 @@ def scan(request: ScanRequest) -> ScanResult:
     strict_sca = request.strict_sca or request.strict
     telemetry: List[ScannerResult] = []
     all_findings: List[Finding] = []
+    scope = "full"
     metrics: Dict[str, Any] = {
         "mode": "full",
+        "scope": scope,
         "files_indexed": 0,
         "files_scanned": 0,
         "cache_hits": 0,
         "cache_misses": 0,
+        "workspace_text_reads": 0,
+        "workspace_text_cache_hits": 0,
         "total_duration_ms": 0.0,
     }
 
@@ -213,6 +247,12 @@ def scan(request: ScanRequest) -> ScanResult:
         if request.changed_ref:
             changed_set, mode_reason = plan_changed_files(request.project_path, request.changed_ref)
             metrics["mode"] = mode_reason
+            if changed_set is not None:
+                # Only SAST has safe delta invalidation today. Other modules
+                # run full, so the aggregate must not be treated as a full
+                # assessment or used for a durable score/baseline.
+                scope = "delta"
+                metrics["scope"] = scope
 
         def _run_cached_sast() -> List[Finding]:
             cache_path = _get_sast_cache_path(request.cache_dir)
@@ -246,38 +286,58 @@ def scan(request: ScanRequest) -> ScanResult:
                 _save_sast_cache_atomic(cache_path, cache)
             return sast_findings
 
-        plan: List[Tuple[str, Callable[[], List[Finding]]]] = [
-            ("sast", _run_cached_sast),
-            ("php_taint", lambda: scan_php_taint_directory(request.project_path or "")),
-            ("cross_file_taint", lambda: scan_cross_file_php_taint(request.project_path or "")),
-            ("laravel", lambda: audit_laravel_project(request.project_path or "")),
-            ("frameworks", lambda: audit_multi_frameworks(request.project_path or "")),
-            ("authz", lambda: audit_authorization(request.project_path or "")),
-            ("frontend", lambda: audit_frontend_templates(request.project_path or "")),
-            ("sca", lambda: scan_dependencies(request.project_path or "", offline=request.offline, strict_sca=strict_sca)),
-            ("hygiene", lambda: check_project_hygiene(request.project_path or "")),
-            ("infra", lambda: audit_infra_configs(request.project_path or "")),
-            ("openapi", lambda: audit_openapi_specs(request.project_path or "")),
-            ("custom", lambda: scan_with_custom_rules(request.project_path or "")),
+        sast_coverage = "delta" if scope == "delta" else "full"
+        sast_reason = f"changed since {request.changed_ref}" if scope == "delta" else None
+        sca_coverage = "offline" if request.offline else "full"
+        sca_reason = "offline mode (OSV.dev skipped)" if request.offline else None
+        plan: List[Tuple[str, Callable[[], List[Finding]], str, Optional[str]]] = [
+            ("sast", _run_cached_sast, sast_coverage, sast_reason),
+            ("php_taint", lambda: scan_php_taint_context(ctx), "full", None),
+            ("cross_file_taint", lambda: scan_cross_file_php_taint_context(ctx), "full", None),
+            ("laravel", lambda: audit_laravel_project_context(ctx), "full", None),
+            ("frameworks", lambda: audit_multi_frameworks_context(ctx), "full", None),
+            ("authz", lambda: audit_authorization_context(ctx), "full", None),
+            ("frontend", lambda: audit_frontend_templates_context(ctx), "full", None),
+            ("sca", lambda: scan_dependencies(request.project_path or "", offline=request.offline, strict_sca=strict_sca), sca_coverage, sca_reason),
+            ("hygiene", lambda: check_project_hygiene(request.project_path or ""), "full", None),
+            ("infra", lambda: audit_infra_configs_context(ctx), "full", None),
+            ("openapi", lambda: audit_openapi_specs(request.project_path or ""), "full", None),
+            ("custom", lambda: scan_with_custom_rules_context(ctx), "full", None),
         ]
         if request.profile == "production":
-            plan.append(("prod", lambda: audit_production_readiness(request.project_path or "")))
+            plan.append(("prod", lambda: audit_production_readiness(request.project_path or ""), "full", None))
         if not request.skip_git:
-            plan.append(("git", lambda: scan_git_history(request.project_path or "")))
+            plan.append(("git", lambda: scan_git_history(request.project_path or ""), "full", None))
+        else:
+            telemetry.append(
+                ScannerResult(
+                    name="git",
+                    status="skipped",
+                    duration_ms=0.0,
+                    findings_count=0,
+                    coverage="skipped",
+                    reason="skipped by --skip-git",
+                )
+            )
 
         workers = max(1, min(8, request.jobs))
         if workers == 1:
-            for name, fn in plan:
-                res = _run_isolated(name, fn)
+            for name, fn, coverage, reason in plan:
+                res = _run_isolated(name, fn, coverage, reason)
                 telemetry.append(res)
                 all_findings.extend(res.findings)
         else:
             with ThreadPoolExecutor(max_workers=workers) as pool:
-                futures = [(name, pool.submit(_run_isolated, name, fn)) for name, fn in plan]
+                futures = [
+                    (name, pool.submit(_run_isolated, name, fn, coverage, reason))
+                    for name, fn, coverage, reason in plan
+                ]
                 for _name, fut in futures:
                     res = fut.result()
                     telemetry.append(res)
                     all_findings.extend(res.findings)
+
+        metrics.update(ctx.cache_metrics())
 
     # 3. Governed Suppressions
     suppressed_count = 0
@@ -295,7 +355,12 @@ def scan(request: ScanRequest) -> ScanResult:
     if request.strict:
         has_scanner_err = any(t.status == "error" for t in telemetry)
         has_expired_sup = any(w.check == "expired-suppression" for w in policy_warnings)
-        strict_failed = has_scanner_err or has_expired_sup
+        has_incomplete_coverage = (
+            scope != "full"
+            or request.offline
+            or any(t.coverage == "delta" for t in telemetry)
+        )
+        strict_failed = has_scanner_err or has_expired_sup or has_incomplete_coverage
 
     return ScanResult(
         findings=all_findings,
@@ -303,4 +368,6 @@ def scan(request: ScanRequest) -> ScanResult:
         metrics=metrics,
         suppressed_count=suppressed_count,
         strict_failed=strict_failed,
+        scope=scope,
+        base_ref=request.changed_ref if scope == "delta" else None,
     )

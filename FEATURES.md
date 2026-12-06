@@ -7,11 +7,12 @@
 ## 1. Platform Architecture & Performance
 
 - **Unified Coordinator Facade (`scan(ScanRequest) -> ScanResult`):** Clean, testable orchestration layer hiding caching, bounded parallelism, fault isolation, and deterministic result sorting.
-- **Single-Walk `ProjectSnapshot` (`ScanContext`):** Indexes the project tree once with symlink rejection, ignored-directory filtering, file size caps, and lazy in-memory file caching.
-- **Incremental Git Scans (`--changed <ref>`):** Audits only files modified against a Git reference (e.g. `origin/main`), and automatically falls back to a full scan when lockfiles, `Dockerfile`, `OpenAPI` specs, or `.amamn.yml` change.
+- **Single-Walk `ProjectSnapshot` (`ScanContext`):** Indexes the project tree once with symlink rejection, ignored-directory filtering, file size caps, thread-safe lazy text caching, and reuse across SAST, PHP taint, cross-file taint, frontend, Laravel, AuthZ, multi-framework, IaC, and custom-policy scanners.
+- **Incremental Git Scans (`--changed <ref>`):** Runs SAST only on files modified against a Git reference (e.g. `origin/main`) and automatically falls back to a full scan when lockfiles, `Dockerfile`, `OpenAPI` specs, or `.amamn.yml` change. Delta results are explicitly labelled partial and cannot overwrite a baseline or portfolio history.
 - **Per-File SHA-256 SAST Cache:** Stores per-file scan results in `$XDG_CACHE_HOME/seven-tech-amamn/` using atomic writes (`0600` permissions) keyed by `(tool_version, rel_path, content_sha256)`.
 - **Bounded Parallelism (`--jobs 1..8`):** Concurrent module execution with deterministic finding ordering so CI diffs never flake.
-- **Fault Isolation & Telemetry:** Each scanner returns isolated `ScannerResult` telemetry (`status`, `duration_ms`, `findings_count`, `error`); optional URL failures produce partial results instead of aborting source-code analysis.
+- **Fault Isolation & Telemetry:** Each scanner returns isolated `ScannerResult` telemetry (`status`, `duration_ms`, `findings_count`, `coverage`, `error`); optional URL failures produce partial results instead of aborting source-code analysis.
+- **Coverage-Aware Release Gate (`--strict`):** Refuses a release decision when coverage is partial, a scanner fails, OSV cannot be verified, or a suppression has expired.
 
 ---
 

@@ -2,13 +2,17 @@ import json
 import os
 import secrets
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
 import urllib.error
 import urllib.request
+from contextlib import redirect_stderr, redirect_stdout
 from http.server import ThreadingHTTPServer
+from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
 
 from seven_tech_amamn import web_ui
 from seven_tech_amamn.access_matrix import extract_access_matrix, generate_laravel_security_tests
@@ -18,6 +22,7 @@ from seven_tech_amamn.baseline import filter_against_baseline, save_baseline
 from seven_tech_amamn.benchmark import run_benchmark
 from seven_tech_amamn.context import ScanContext
 from seven_tech_amamn.coordinator import ScanRequest, scan as coordinator_scan
+from seven_tech_amamn.cli import main as cli_main
 from seven_tech_amamn.engine import run_all_scanners, run_audit_with_telemetry
 from seven_tech_amamn.history_store import HistoryStore
 from seven_tech_amamn.models import Finding
@@ -28,8 +33,21 @@ from seven_tech_amamn.pr_comment import render_pr_comment
 from seven_tech_amamn.precommit import install_precommit_hook, scan_staged_files
 from seven_tech_amamn.reporting import build_summary, export_html, export_sarif, export_svg_badge
 from seven_tech_amamn.sbom import diff_sboms, export_sbom
-from seven_tech_amamn.scanners.custom_rules import _is_safe_regex
+from seven_tech_amamn.scanners.cross_file_taint import (
+    scan_cross_file_php_taint,
+    scan_cross_file_php_taint_context,
+)
+from seven_tech_amamn.scanners.custom_rules import (
+    _is_safe_regex,
+    scan_with_custom_rules,
+    scan_with_custom_rules_context,
+)
+from seven_tech_amamn.scanners.frontend_auditor import (
+    audit_frontend_templates,
+    audit_frontend_templates_context,
+)
 from seven_tech_amamn.scanners.http_auditor import _SafeRedirectHandler, validate_http_url, validate_local_url
+from seven_tech_amamn.scanners.php_taint import scan_php_taint_context, scan_php_taint_directory
 from seven_tech_amamn.scanners.sast_scanner import scan_source_content
 from seven_tech_amamn.scanners.sca_scanner import _save_cache_atomic, collect_dependencies
 
@@ -533,7 +551,7 @@ class SevenTechAmamnTestSuite(unittest.TestCase):
             names = {t.name for t in telemetry}
             self.assertIn("sast", names)
             self.assertIn("sca", names)
-            self.assertTrue(all(t.status == "ok" and t.duration_ms >= 0.0 for t in telemetry))
+            self.assertTrue(all(t.status in ("ok", "skipped") and t.duration_ms >= 0.0 for t in telemetry))
 
             # 4. Atomic XDG cache writes with 0600 permissions
             cache_file = root / "xdg" / "osv_cache.json"
@@ -616,6 +634,106 @@ class SevenTechAmamnTestSuite(unittest.TestCase):
             with self.assertRaises(ValueError):
                 run_passive_monitor(["https://unlisted.example.com"], {"allowed.example.com"})
 
+    def test_delta_scan_is_explicitly_partial_and_never_full_coverage(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            subprocess.run(["git", "config", "user.email", "tests@example.invalid"], cwd=root, check=True)
+            subprocess.run(["git", "config", "user.name", "Test Runner"], cwd=root, check=True)
+            (root / "safe.php").write_text("<?php echo 'safe';\n", encoding="utf-8")
+            subprocess.run(["git", "add", "safe.php"], cwd=root, check=True)
+            subprocess.run(["git", "commit", "-qm", "baseline"], cwd=root, check=True)
+            (root / "changed.php").write_text("<?php eval($input);\n", encoding="utf-8")
+            subprocess.run(["git", "add", "changed.php"], cwd=root, check=True)
+            subprocess.run(["git", "commit", "-qm", "changed source"], cwd=root, check=True)
+
+            result = coordinator_scan(
+                ScanRequest(
+                    project_path=str(root),
+                    offline=True,
+                    skip_git=True,
+                    changed_ref="HEAD~1",
+                    use_cache=False,
+                )
+            )
+
+            self.assertEqual(result.scope, "delta")
+            self.assertEqual(result.base_ref, "HEAD~1")
+            self.assertTrue(result.is_partial)
+            sast = next(item for item in result.telemetry if item.name == "sast")
+            self.assertEqual(sast.coverage, "delta")
+            self.assertIn("changed since HEAD~1", sast.reason or "")
+            self.assertEqual(sast.to_telemetry_dict()["coverage"], "delta")
+
+            strict_result = coordinator_scan(
+                ScanRequest(
+                    project_path=str(root),
+                    offline=True,
+                    skip_git=True,
+                    changed_ref="HEAD~1",
+                    use_cache=False,
+                    strict=True,
+                )
+            )
+            self.assertTrue(strict_result.strict_failed)
+
+            summary = build_summary(
+                None,
+                str(root),
+                result.findings,
+                scanner_telemetry=[item.to_telemetry_dict() for item in result.telemetry],
+                scan_scope=result.scope,
+                is_partial=result.is_partial,
+                base_ref=result.base_ref,
+            )
+            self.assertTrue(summary["is_partial"])
+            self.assertEqual(summary["scan_scope"], "delta")
+
+    def test_cli_never_persists_partial_delta_as_a_baseline_or_history(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            subprocess.run(["git", "config", "user.email", "tests@example.invalid"], cwd=root, check=True)
+            subprocess.run(["git", "config", "user.name", "Test Runner"], cwd=root, check=True)
+            (root / "safe.php").write_text("<?php echo 'safe';\n", encoding="utf-8")
+            subprocess.run(["git", "add", "safe.php"], cwd=root, check=True)
+            subprocess.run(["git", "commit", "-qm", "baseline"], cwd=root, check=True)
+            (root / "changed.php").write_text("<?php eval($input);\n", encoding="utf-8")
+            subprocess.run(["git", "add", "changed.php"], cwd=root, check=True)
+            subprocess.run(["git", "commit", "-qm", "changed source"], cwd=root, check=True)
+
+            baseline = root / "baseline.json"
+            history = root / "history.db"
+            stderr = StringIO()
+            with patch.object(
+                sys,
+                "argv",
+                [
+                    "seven-tech-amamn",
+                    "scan",
+                    "--path",
+                    str(root),
+                    "--offline",
+                    "--skip-git",
+                    "--changed",
+                    "HEAD~1",
+                    "--save-baseline",
+                    str(baseline),
+                    "--record-history",
+                    "--db-path",
+                    str(history),
+                    "--format",
+                    "json",
+                ],
+            ), redirect_stdout(StringIO()), redirect_stderr(stderr):
+                with self.assertRaises(SystemExit) as exited:
+                    cli_main()
+
+            self.assertEqual(exited.exception.code, 1)
+            self.assertFalse(baseline.exists())
+            self.assertFalse(history.exists())
+            self.assertIn("جزئية", stderr.getvalue())
+
     def test_v31_iac_k8s_terraform_gha_entropy_and_backup(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -662,6 +780,116 @@ class SevenTechAmamnTestSuite(unittest.TestCase):
             self.assertEqual(applied, 1)
             self.assertTrue((root / ".env.production.amamn.bak").exists())
             self.assertIn("APP_DEBUG=false", (root / ".env.production").read_text(encoding="utf-8"))
+
+    def test_shared_context_adapters_preserve_results_and_reuse_text(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / "resources" / "views").mkdir(parents=True)
+            (root / ".amamn.yml").write_text(
+                "rules:\n"
+                "  - id: forbid-debug\n"
+                "    extensions: [.php]\n"
+                "    pattern: \\bdebug_marker\\b\n",
+                encoding="utf-8",
+            )
+            (root / "Service.php").write_text(
+                "<?php class Service {\n"
+                "  public function findUnsafe($term) { return DB::raw('x' . $term); }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (root / "Controller.php").write_text(
+                "<?php class Controller {\n"
+                "  public function search($request, $svc) {\n"
+                "    $q = $request->input('q');\n"
+                "    DB::raw('x' . $q);\n"
+                "    return $svc->findUnsafe($q);\n"
+                "  }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (root / "custom.php").write_text("<?php debug_marker();\n", encoding="utf-8")
+            (root / "resources" / "views" / "form.blade.php").write_text(
+                '<script src="https://cdn.example.com/lib.js"></script>\n'
+                '<form method="POST" action="/save"><input name="x"></form>\n',
+                encoding="utf-8",
+            )
+
+            def fingerprints(findings):
+                return sorted((f.check, f.severity, f.location, f.line) for f in findings)
+
+            # Public path APIs retain their behavior for third-party integrations.
+            expected_php = fingerprints(scan_php_taint_directory(str(root)))
+            expected_cross = fingerprints(scan_cross_file_php_taint(str(root)))
+            expected_frontend = fingerprints(audit_frontend_templates(str(root)))
+            expected_custom = fingerprints(scan_with_custom_rules(str(root)))
+
+            # Coordinator adapters share one snapshot and return identical findings.
+            ctx = ScanContext(str(root))
+            self.assertEqual(expected_php, fingerprints(scan_php_taint_context(ctx)))
+            self.assertEqual(expected_cross, fingerprints(scan_cross_file_php_taint_context(ctx)))
+            self.assertEqual(expected_frontend, fingerprints(audit_frontend_templates_context(ctx)))
+            self.assertEqual(expected_custom, fingerprints(scan_with_custom_rules_context(ctx)))
+
+            metrics = ctx.cache_metrics()
+            # Only the 4 PHP/Blade files are read; .amamn.yml is skipped by custom-rule extension pre-filtering
+            self.assertEqual(metrics["workspace_text_reads"], 4)
+            self.assertGreater(metrics["workspace_text_cache_hits"], 0)
+
+            res = coordinator_scan(
+                ScanRequest(project_path=str(root), offline=True, skip_git=True, jobs=4, use_cache=False)
+            )
+            self.assertGreater(res.metrics["workspace_text_cache_hits"], 0)
+            self.assertLessEqual(res.metrics["workspace_text_reads"], res.metrics["files_indexed"])
+
+    def test_custom_rules_prefilter_offline_strict_and_partial_outputs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / ".amamn.yml").write_text(
+                "rules:\n"
+                "  - id: forbid-marker\n"
+                "    extensions: [.php]\n"
+                "    pattern: \\bforbid_me\\b\n",
+                encoding="utf-8",
+            )
+            (root / "app.php").write_text("<?php forbid_me();\n", encoding="utf-8")
+            (root / "notes.txt").write_text("forbid_me() in plain text\n", encoding="utf-8")
+
+            # 1. Extension pre-filtering avoids reading unrelated files into ScanContext cache
+            ctx = ScanContext(str(root))
+            custom_hits = scan_with_custom_rules_context(ctx)
+            self.assertEqual(len(custom_hits), 1)
+            self.assertEqual(ctx.cache_metrics()["workspace_text_reads"], 1)
+
+            # 2. --offline fails --strict release gate and records transparent telemetry
+            strict_offline = coordinator_scan(
+                ScanRequest(project_path=str(root), offline=True, skip_git=True, strict=True, use_cache=False)
+            )
+            self.assertTrue(strict_offline.strict_failed)
+            telem_by_name = {t.name: t for t in strict_offline.telemetry}
+            self.assertEqual(telem_by_name["sca"].coverage, "offline")
+            self.assertEqual(telem_by_name["git"].status, "skipped")
+
+            # 3. PR comment and SARIF both surface partial coverage metadata
+            summary = build_summary(
+                None,
+                str(root),
+                custom_hits,
+                scan_scope="delta",
+                is_partial=True,
+                base_ref="origin/main",
+            )
+            pr_md = render_pr_comment(summary)
+            self.assertIn("PARTIAL COVERAGE", pr_md)
+            self.assertIn("origin/main", pr_md)
+
+            sarif_path = root / "report.sarif"
+            export_sarif(custom_hits, str(sarif_path), scan_scope="delta", is_partial=True, base_ref="origin/main")
+            sarif_doc = json.loads(sarif_path.read_text(encoding="utf-8"))
+            props = sarif_doc["runs"][0]["properties"]
+            self.assertTrue(props["isPartial"])
+            self.assertEqual(props["scanScope"], "delta")
+            self.assertEqual(props["baseRef"], "origin/main")
 
 
 if __name__ == "__main__":

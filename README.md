@@ -116,6 +116,10 @@ seven-tech-amamn fix --path /path/to/your-project --apply
 seven-tech-amamn scan --path . --save-baseline .amamn-baseline.json
 seven-tech-amamn scan --path . --baseline .amamn-baseline.json --fail-on High
 
+# Fast PR feedback: delta SAST against the integration branch.
+# The output is intentionally marked partial and cannot replace a baseline/history.
+seven-tech-amamn scan --path . --changed origin/main --fail-on High
+
 # Extract Laravel Route Access Control Matrix & generate PHPUnit security tests
 seven-tech-amamn matrix --path /path/to/laravel-app
 seven-tech-amamn gen-tests --path /path/to/laravel-app --out tests/Feature/AmamnSecurityAuthorizationTest.php

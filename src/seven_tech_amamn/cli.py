@@ -55,7 +55,7 @@ def build_parser() -> argparse.ArgumentParser:
     scan_p.add_argument("--format", choices=["text", "json"], default="text", help="صيغة المخرجات في الطرفية")
     scan_p.add_argument("--offline", action="store_true", help="تخطي الاستعلام عن OSV.dev")
     scan_p.add_argument("--strict-sca", action="store_true", help="إفشال فحص SCA (بخطورة High) إذا تعذر الوصول إلى OSV.dev")
-    scan_p.add_argument("--strict", action="store_true", help="بوابة إصدار صارمة: إفشال الفحص عند أي خطأ كاشف أو تعذر OSV أو استثناء منتهي")
+    scan_p.add_argument("--strict", action="store_true", help="بوابة إصدار صارمة: تتطلب تغطية كاملة وتفشل عند خطأ كاشف أو تعذر OSV أو استثناء منتهي")
     scan_p.add_argument("--changed", dest="changed_ref", help="فحص تزايدي للملفات المتغيرة مقابل مرجع Git (مثل origin/main)")
     scan_p.add_argument("--jobs", type=int, default=4, help="عدد الخيوط المتوازية المحدودة (1-8، الافتراضي: 4)")
     scan_p.add_argument("--no-cache", action="store_true", help="تعطيل كاش SAST المحلي لكل ملف")
@@ -304,8 +304,14 @@ def main(argv=None) -> None:
             print(f"خطأ: {exc}", file=sys.stderr)
             sys.exit(1)
 
-        if args.save_baseline:
+        persistence_blocked = scan_res.is_partial
+        if args.save_baseline and not persistence_blocked:
             save_baseline(findings, args.save_baseline)
+        elif args.save_baseline:
+            print(
+                "لم يُحفظ خط الأساس: نتيجة الفحص جزئية ولا تصلح كمرجع كامل للمشروع.",
+                file=sys.stderr,
+            )
 
         suppressed = scan_res.suppressed_count
         if args.baseline:
@@ -318,11 +324,19 @@ def main(argv=None) -> None:
             findings,
             suppressed,
             scanner_telemetry=[t.to_telemetry_dict() for t in telemetry],
+            scan_scope=scan_res.scope,
+            is_partial=scan_res.is_partial,
+            base_ref=scan_res.base_ref,
         )
         summary["metrics"] = scan_res.metrics
 
-        if args.record_history:
+        if args.record_history and not persistence_blocked:
             HistoryStore(db_path=args.db_path).record_scan(summary)
+        elif args.record_history:
+            print(
+                "لم يُسجّل الفحص في التاريخ: النتيجة جزئية ولا تصلح لمقارنة الاتجاهات.",
+                file=sys.stderr,
+            )
 
         if args.json_out:
             Path(args.json_out).write_text(
@@ -331,12 +345,18 @@ def main(argv=None) -> None:
         if args.html_out:
             asvs_data = None
             if args.include_asvs:
-                asvs_data = evaluate_asvs_checklist(findings, lang=args.lang, project_path=args.path)
-                label = Path(args.path).name if args.path else (args.url or "local-project")
-                signoffs = HistoryStore(db_path=args.db_path).get_asvs_signoffs(label)
-                for it in asvs_data["items"]:
-                    if it["id"] in signoffs:
-                        it["signed_by"] = signoffs[it["id"]]["signed_by"]
+                if persistence_blocked:
+                    print(
+                        "تم تخطي قائمة ASVS لأن الفحص الجزئي لا يصلح لإثبات الامتثال.",
+                        file=sys.stderr,
+                    )
+                else:
+                    asvs_data = evaluate_asvs_checklist(findings, lang=args.lang, project_path=args.path)
+                    label = Path(args.path).name if args.path else (args.url or "local-project")
+                    signoffs = HistoryStore(db_path=args.db_path).get_asvs_signoffs(label)
+                    for it in asvs_data["items"]:
+                        if it["id"] in signoffs:
+                            it["signed_by"] = signoffs[it["id"]]["signed_by"]
             export_html(
                 summary,
                 args.html_out,
@@ -347,7 +367,13 @@ def main(argv=None) -> None:
                 asvs=asvs_data,
             )
         if args.sarif_out:
-            export_sarif(findings, args.sarif_out)
+            export_sarif(
+                findings,
+                args.sarif_out,
+                scan_scope=scan_res.scope,
+                is_partial=scan_res.is_partial,
+                base_ref=scan_res.base_ref,
+            )
         if args.pr_comment_out:
             export_pr_comment(summary, args.pr_comment_out)
         if args.badge_out:
@@ -362,6 +388,8 @@ def main(argv=None) -> None:
 
         if scan_res.strict_failed or exceeds_fail_threshold(findings, args.fail_on):
             sys.exit(2)
+        if persistence_blocked and (args.save_baseline or args.record_history):
+            sys.exit(1)
 
 
 if __name__ == "__main__":

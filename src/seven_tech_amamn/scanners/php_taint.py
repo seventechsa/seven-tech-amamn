@@ -1,10 +1,8 @@
-import os
 import re
-from pathlib import Path
-from typing import List, Set, Tuple
+from typing import Iterable, List, Set, Tuple
 
+from ..context import ScanContext
 from ..models import Finding
-from .sast_scanner import IGNORED_DIRS, MAX_FILE_BYTES
 
 FUNC_DEF_RE = re.compile(r"\bfunction\s+[a-zA-Z_]\w*\s*\([^)]*\)\s*(?::[^{]*)?\{")
 
@@ -143,24 +141,28 @@ def scan_php_taint_content(content: str, rel_path: str) -> List[Finding]:
     return findings
 
 
-def scan_php_taint_directory(project_path: str) -> List[Finding]:
-    root = Path(project_path).resolve()
-    if not root.exists() or not root.is_dir():
-        raise ValueError(f"المسار غير موجود أو ليس مجلداً: {project_path}")
-
+def scan_php_taint_files(files: Iterable[Tuple[str, str]]) -> List[Finding]:
+    """Analyze PHP source supplied by a caller-owned workspace snapshot."""
     findings: List[Finding] = []
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in IGNORED_DIRS]
-        for filename in filenames:
-            if not filename.endswith(".php") or filename.endswith(".blade.php"):
-                continue
-            fpath = Path(dirpath) / filename
-            try:
-                if fpath.stat().st_size > MAX_FILE_BYTES:
-                    continue
-                content = fpath.read_text(encoding="utf-8", errors="ignore")
-            except OSError:
-                continue
-            rel = str(fpath.relative_to(root))
-            findings.extend(scan_php_taint_content(content, rel))
+    for rel_path, content in files:
+        if rel_path.endswith(".blade.php"):
+            continue
+        findings.extend(scan_php_taint_content(content, rel_path))
     return findings
+
+
+def scan_php_taint_context(ctx: ScanContext) -> List[Finding]:
+    """Adapter for the shared project snapshot used by the coordinator."""
+    php_files: List[Tuple[str, str]] = []
+    for entry in ctx.files_with_extensions({".php"}):
+        if entry.rel_path.endswith(".blade.php"):
+            continue
+        content = ctx.read_text(entry)
+        if content is not None:
+            php_files.append((entry.rel_path, content))
+    return scan_php_taint_files(php_files)
+
+
+def scan_php_taint_directory(project_path: str) -> List[Finding]:
+    """Backward-compatible path API for callers outside the coordinator."""
+    return scan_php_taint_context(ScanContext(project_path))
