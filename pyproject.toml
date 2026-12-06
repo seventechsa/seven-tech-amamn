@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "seven-tech-amamn"
-version = "3.1.0"
+version = "3.2.0"
 description = "Pre-release defensive security auditor for developers (HTTP, SAST/AST, PHP Taint, Laravel, AuthZ, Frontend, SCA, Git, Infra)"
 readme = "README.md"
 license = { text = "MIT" }
@@ -21,6 +21,13 @@ classifiers = [
   "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
+]
+
+[project.optional-dependencies]
+ast = [
+  "tree-sitter>=0.21",
+  "tree-sitter-php>=0.22",
+  "tree-sitter-javascript>=0.21",
 ]
 
 [project.scripts]

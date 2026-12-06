@@ -1,4 +1,4 @@
-# 🛡️ Seven Tech Amamn (`v3.1.0`) — Complete Feature Inventory
+# 🛡️ Seven Tech Amamn (`v3.2.0`) — Complete Feature Inventory
 
 **Seven Tech Amamn** is a free, open-source (**MIT License**), privacy-first **Pre-Release Defensive Security Gate & Post-Deploy Passive Monitor**. It runs **100% locally** using Python's standard library (zero mandatory external dependencies), ensuring source code never leaves your machine or CI runner.
 
@@ -7,7 +7,8 @@
 ## 1. Platform Architecture & Performance
 
 - **Unified Coordinator Facade (`scan(ScanRequest) -> ScanResult`):** Clean, testable orchestration layer hiding caching, bounded parallelism, fault isolation, and deterministic result sorting.
-- **Single-Walk `ProjectSnapshot` (`ScanContext`):** Indexes the project tree once with symlink rejection, ignored-directory filtering, file size caps, thread-safe lazy text caching, and reuse across SAST, PHP taint, cross-file taint, frontend, Laravel, AuthZ, multi-framework, IaC, and custom-policy scanners.
+- **Single-Walk `ProjectSnapshot` (`ScanContext`):** Indexes the project tree once with symlink rejection, `.gitignore` + ignored-directory filtering, file size caps, thread-safe lazy text caching, and reuse across SAST, PHP taint, cross-file taint, frontend, Laravel, AuthZ, multi-framework, IaC, cloud/supply-chain, API/mobile/Go, and custom-policy scanners.
+- **Optional Tree-sitter AST Extra (`[ast]`):** Stays zero-dependency by default, with optional `pip install seven-tech-amamn[ast]` detection in `doctor`.
 - **Incremental Git Scans (`--changed <ref>`):** Runs SAST only on files modified against a Git reference (e.g. `origin/main`) and automatically falls back to a full scan when lockfiles, `Dockerfile`, `OpenAPI` specs, or `.amamn.yml` change. Delta results are explicitly labelled partial and cannot overwrite a baseline or portfolio history.
 - **Per-File SHA-256 SAST Cache:** Stores per-file scan results in `$XDG_CACHE_HOME/seven-tech-amamn/` using atomic writes (`0600` permissions) keyed by `(tool_version, rel_path, content_sha256)`.
 - **Bounded Parallelism (`--jobs 1..8`):** Concurrent module execution with deterministic finding ordering so CI diffs never flake.
@@ -51,14 +52,31 @@
 - **Django:** Detects `DEBUG = True`, `ALLOWED_HOSTS = ['*']`, `CSRF_COOKIE_SECURE = False`, `SESSION_COOKIE_SECURE = False`, and `mark_safe()` XSS risks.
 - **WordPress:** Detects `WP_DEBUG`, missing `DISALLOW_FILE_EDIT`, and unprepared `$wpdb` queries.
 
+- **Cloud, BaaS & Nginx (`cloud_supply_auditor.py`):**
+  - Firebase `firestore.rules` / `storage.rules` (`allow read/write: if true`).
+  - Supabase / PostgreSQL SQL migrations (missing `ENABLE ROW LEVEL SECURITY`, permissive `USING (true)` / `WITH CHECK (true)` policies).
+  - Nginx (`autoindex on`, `server_tokens on`, deprecated `TLSv1`/`TLSv1.1`/`SSLv3`).
+- **GraphQL, JWT, Go & Mobile/Frontend (`api_mobile_go_auditor.py`):**
+  - GraphQL unconditional `introspection: true` and `playground`/`graphiql: true`.
+  - JWT `alg: none` and disabled signature verification (`verify_signature=False` / `verify=False`).
+  - Go SAST (`InsecureSkipVerify: true`, SQL concatenation / `fmt.Sprintf`, `exec.Command` shell invocation, `math/rand` in security contexts).
+  - React (`dangerouslySetInnerHTML`), Vue (`v-html`), Angular (`bypassSecurityTrust*`), and `AndroidManifest.xml` (`debuggable`, `usesCleartextTraffic`, `allowBackup`).
+- **Developer Tools (`explain`, `diff`) & Multi-CI Templates (`init --ci-provider`):**
+  - `seven-tech-amamn explain <check-id>`: Bilingual AR/EN explanation with Vulnerable vs Secure code examples.
+  - `seven-tech-amamn diff <old.json> <new.json>`: Compare two JSON scan reports (introduced vs fixed findings & score delta).
+  - `init --with-ci --ci-provider github|gitlab|bitbucket`: Generates GitHub Actions, GitLab CI, or Bitbucket Pipelines release gates.
+
 ---
 
 ## 4. Supply Chain Security (SCA & CycloneDX SBOM)
 
-- **9 Manifests & Lockfiles + Monorepos:**
+- **10 Manifests & Lockfiles + Monorepos + Supply Chain Hardening:**
   - PHP: `composer.lock`
-  - JavaScript / Node: `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`
+  - JavaScript / Node: `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml` (+ suspicious `preinstall`/`postinstall` script detection)
   - Python: `requirements.txt`, `pyproject.toml` (via stdlib `tomllib`), `poetry.lock`, `uv.lock`, `Pipfile.lock`
+  - Go: `go.mod` (OSV `Go` ecosystem)
+  - GitHub Actions: full 40-char commit SHA pinning (`gha-unpinned-action`) & `pull_request_target` head checkout detection
+  - License Compliance: strong Copyleft (`GPL`/`AGPL`) detection in `package-lock.json` and `composer.lock`
   - Monorepo workspaces: `apps/*`, `packages/*`, `services/*`, `Modules/*`
 - **OSV.dev Batch Vulnerability Auditing:**
   - Extracts real severity and nearest patched `fixed` version with atomic XDG caching (`0600` permissions).

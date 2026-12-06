@@ -12,7 +12,9 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 from . import __version__
 from .context import ScanContext, ScannerResult
 from .models import Finding
+from .scanners.api_mobile_go_auditor import audit_api_mobile_go_context
 from .scanners.authz_auditor import audit_authorization_context
+from .scanners.cloud_supply_auditor import audit_cloud_and_supply_chain_context
 from .scanners.cross_file_taint import scan_cross_file_php_taint_context
 from .scanners.custom_rules import scan_with_custom_rules_context
 from .scanners.frameworks_auditor import audit_multi_frameworks_context
@@ -301,6 +303,8 @@ def scan(request: ScanRequest) -> ScanResult:
             ("sca", lambda: scan_dependencies(request.project_path or "", offline=request.offline, strict_sca=strict_sca), sca_coverage, sca_reason),
             ("hygiene", lambda: check_project_hygiene(request.project_path or ""), "full", None),
             ("infra", lambda: audit_infra_configs_context(ctx), "full", None),
+            ("cloud_supply", lambda: audit_cloud_and_supply_chain_context(ctx), "full", None),
+            ("api_mobile_go", lambda: audit_api_mobile_go_context(ctx), "full", None),
             ("openapi", lambda: audit_openapi_specs(request.project_path or ""), "full", None),
             ("custom", lambda: scan_with_custom_rules_context(ctx), "full", None),
         ]

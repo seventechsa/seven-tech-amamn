@@ -2,12 +2,13 @@ import json
 import secrets
 import sys
 import tempfile
+import time
 import urllib.parse
 from http import HTTPStatus
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Dict, Optional, Set
+from typing import Any, Dict, Optional
 
 from .asvs_checklist import evaluate_asvs_checklist
 from .autofix import generate_autofix_proposals
@@ -19,10 +20,30 @@ from .reporting import build_summary, export_html, export_sarif
 
 UI_HTML_PATH = Path(__file__).resolve().parent / "web_ui" / "index.html"
 SESSION_STATES: Dict[str, Dict[str, Any]] = {}
-AUTHENTICATED_SESSIONS: Set[str] = set()
+AUTHENTICATED_SESSIONS: Dict[str, float] = {}
+SESSION_TTL_SECONDS: float = 3600.0  # 1 hour sliding expiry
+MAX_AUTH_SESSIONS: int = 128
 HISTORY_STORE: Optional[HistoryStore] = None
 REQUIRED_API_KEY: Optional[str] = None
 BOUND_PORT: int = 8787
+
+
+def _prune_expired_sessions(now: Optional[float] = None) -> None:
+    ts = time.monotonic() if now is None else now
+    expired = [sid for sid, seen in AUTHENTICATED_SESSIONS.items() if (ts - seen) > SESSION_TTL_SECONDS]
+    for sid in expired:
+        AUTHENTICATED_SESSIONS.pop(sid, None)
+        SESSION_STATES.pop(sid, None)
+
+
+def _register_auth_session(sid: str) -> None:
+    now = time.monotonic()
+    _prune_expired_sessions(now)
+    while len(AUTHENTICATED_SESSIONS) >= MAX_AUTH_SESSIONS:
+        oldest_sid = min(AUTHENTICATED_SESSIONS, key=AUTHENTICATED_SESSIONS.get)  # type: ignore[arg-type]
+        AUTHENTICATED_SESSIONS.pop(oldest_sid, None)
+        SESSION_STATES.pop(oldest_sid, None)
+    AUTHENTICATED_SESSIONS[sid] = now
 
 
 def _get_session_state(session_id: str) -> Dict[str, Any]:
@@ -102,7 +123,12 @@ class AuditorRequestHandler(BaseHTTPRequestHandler):
             return True
         sid = self._cookie_sid()
         if sid and sid in AUTHENTICATED_SESSIONS:
-            return True
+            now = time.monotonic()
+            if (now - AUTHENTICATED_SESSIONS[sid]) <= SESSION_TTL_SECONDS:
+                AUTHENTICATED_SESSIONS[sid] = now
+                return True
+            AUTHENTICATED_SESSIONS.pop(sid, None)
+            SESSION_STATES.pop(sid, None)
         return False
 
     def _check_api_auth(self) -> bool:
@@ -271,12 +297,12 @@ class AuditorRequestHandler(BaseHTTPRequestHandler):
             candidate = str(body.get("token") or "")
             if not REQUIRED_API_KEY or secrets.compare_digest(candidate, REQUIRED_API_KEY):
                 sid = secrets.token_urlsafe(24)
-                AUTHENTICATED_SESSIONS.add(sid)
+                _register_auth_session(sid)
                 self._send_json(
                     {"authenticated": True},
                     HTTPStatus.OK,
                     extra_headers={
-                        "Set-Cookie": f"amamn_sid={sid}; HttpOnly; SameSite=Strict; Path=/"
+                        "Set-Cookie": f"amamn_sid={sid}; HttpOnly; SameSite=Strict; Path=/; Max-Age={int(SESSION_TTL_SECONDS)}"
                     },
                 )
                 return

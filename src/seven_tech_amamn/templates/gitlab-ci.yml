@@ -1,0 +1,15 @@
+# Seven Tech Amamn — GitLab CI Pre-Release Security Gate
+stages:
+  - security
+
+amamn_release_gate:
+  stage: security
+  image: python:3.12-slim
+  script:
+    - pip install --no-cache-dir seven-tech-amamn
+    - seven-tech-amamn scan --path . --profile production --strict --strict-sca --fail-on High --sarif-out amamn.sarif --json-out amamn-report.json
+  artifacts:
+    when: always
+    paths:
+      - amamn.sarif
+      - amamn-report.json

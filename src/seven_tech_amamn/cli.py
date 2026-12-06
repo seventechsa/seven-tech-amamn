@@ -10,6 +10,7 @@ from .autofix import apply_proposals, generate_autofix_proposals
 from .baseline import filter_against_baseline, save_baseline
 from .benchmark import run_benchmark
 from .coordinator import ScanRequest, scan as run_coordinator_scan
+from .devtools import EXPLAIN_CATALOG, diff_scan_reports, explain_check, format_explain_text
 from .engine import run_all_scanners
 from .history_store import HistoryStore
 from .monitor import run_passive_monitor
@@ -120,7 +121,23 @@ def build_parser() -> argparse.ArgumentParser:
     # init subcommand
     init_p = subparsers.add_parser("init", help="تهيئة مشروع محلي بملف .amamn.yml وقالب CI/CD اختيارياً")
     init_p.add_argument("--path", default=".", help="مسار مجلد المشروع")
-    init_p.add_argument("--with-ci", action="store_true", help="نسخ قالب GitHub PR Gate إلى .github/workflows/")
+    init_p.add_argument("--with-ci", action="store_true", help="نسخ قالب CI/CD للمشروع")
+    init_p.add_argument(
+        "--ci-provider",
+        choices=["github", "gitlab", "bitbucket"],
+        default="github",
+        help="مزوّد CI/CD للقالب (github | gitlab | bitbucket)",
+    )
+
+    # explain & diff subcommands
+    exp_p = subparsers.add_parser("explain", help="شرح أي فحص أمني (Check ID) بالعربية/الإنجليزية مع مثال كود قبل/بعد")
+    exp_p.add_argument("check_id", nargs="?", help="معرّف الفحص (أو اتركه فارغاً لعرض القائمة)")
+    exp_p.add_argument("--lang", choices=["ar", "en"], default="ar")
+    exp_p.add_argument("--format", choices=["text", "json"], default="text")
+
+    diff_p = subparsers.add_parser("diff", help="مقارنة تقريري JSON بين إصدارين لإظهار الثغرات الجديدة والمُصلَحة")
+    diff_p.add_argument("old_report", help="مسار تقرير JSON السابق")
+    diff_p.add_argument("new_report", help="مسار تقرير JSON الجديد")
 
     # doctor subcommand
     doc_p = subparsers.add_parser("doctor", help="فحص جاهزية البيئة والاتصال بـ OSV وقاعدة SQLite ودقة Benchmark")
@@ -166,7 +183,31 @@ def main(argv=None) -> None:
         sys.exit(0)
 
     if args.command == "init":
-        print(json.dumps(init_project(args.path, with_ci=args.with_ci), ensure_ascii=False, indent=2))
+        print(
+            json.dumps(
+                init_project(args.path, with_ci=args.with_ci, ci_provider=args.ci_provider),
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        sys.exit(0)
+
+    if args.command == "explain":
+        if not args.check_id:
+            print(json.dumps(sorted(EXPLAIN_CATALOG.keys()), ensure_ascii=False, indent=2))
+            sys.exit(0)
+        info = explain_check(args.check_id, lang=args.lang)
+        if not info:
+            print(f"لم يتم العثور على شرح للمعرّف '{args.check_id}'. استخدم 'explain' بدون معاملات لعرض القائمة.", file=sys.stderr)
+            sys.exit(1)
+        if args.format == "json":
+            print(json.dumps(info, ensure_ascii=False, indent=2))
+        else:
+            print(format_explain_text(info, lang=args.lang))
+        sys.exit(0)
+
+    if args.command == "diff":
+        print(json.dumps(diff_scan_reports(args.old_report, args.new_report), ensure_ascii=False, indent=2))
         sys.exit(0)
 
     if args.command == "doctor":

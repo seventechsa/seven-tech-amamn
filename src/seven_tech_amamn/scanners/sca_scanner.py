@@ -216,6 +216,35 @@ def _parse_pipfile_lock(path: Path, rel_label: str) -> List[Tuple[str, str, str,
     return packages
 
 
+def _parse_go_mod(path: Path, rel_label: str) -> List[Tuple[str, str, str, str]]:
+    """Parses Go go.mod require entries for OSV.dev ('Go' ecosystem)."""
+    packages: List[Tuple[str, str, str, str]] = []
+    try:
+        lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+    except OSError:
+        return packages
+
+    in_require = False
+    for raw in lines:
+        line = raw.split("//", 1)[0].strip()
+        if not line:
+            continue
+        if line.startswith("require (") or line == "require(":
+            in_require = True
+            continue
+        if in_require and line == ")":
+            in_require = False
+            continue
+        if line.startswith("require "):
+            line = line[len("require ") :].strip()
+        elif not in_require:
+            continue
+        parts = line.split()
+        if len(parts) >= 2 and parts[1].startswith("v"):
+            packages.append(("Go", parts[0], parts[1].lstrip("v"), rel_label))
+    return packages
+
+
 MANIFEST_PARSERS = (
     ("composer.lock", _parse_composer_lock),
     ("package-lock.json", _parse_package_lock),
@@ -226,6 +255,7 @@ MANIFEST_PARSERS = (
     ("poetry.lock", _parse_toml_lockfile),
     ("uv.lock", _parse_toml_lockfile),
     ("Pipfile.lock", _parse_pipfile_lock),
+    ("go.mod", _parse_go_mod),
 )
 
 MONOREPO_ROOTS = ("apps", "packages", "services", "Modules")

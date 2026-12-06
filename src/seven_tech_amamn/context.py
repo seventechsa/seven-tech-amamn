@@ -1,8 +1,9 @@
+import fnmatch
 import os
 import threading
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from .models import Finding
 
@@ -55,15 +56,80 @@ class ScannerResult:
         }
 
 
-class ScanContext:
-    """Single-walk project file index with symlink protection and lazy read caching."""
+SECURITY_CRITICAL_FILES: Set[str] = {
+    ".env",
+    ".env.local",
+    ".env.production",
+    ".env.staging",
+    ".htaccess",
+    ".amamn.yml",
+    ".amamn.yaml",
+    ".amamn-suppressions.json",
+}
 
-    def __init__(self, project_path: str, max_file_bytes: int = MAX_FILE_BYTES) -> None:
+
+def _load_gitignore_rules(root: Path) -> List[Tuple[str, bool, bool]]:
+    """Parse root .gitignore into (pattern, dir_only, negated) rules."""
+    gi = root / ".gitignore"
+    if not gi.exists() or not gi.is_file() or gi.is_symlink():
+        return []
+    rules: List[Tuple[str, bool, bool]] = []
+    try:
+        lines = gi.read_text(encoding="utf-8", errors="ignore").splitlines()
+    except OSError:
+        return []
+    for raw in lines:
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        negated = line.startswith("!")
+        if negated:
+            line = line[1:].strip()
+        dir_only = line.endswith("/")
+        if dir_only:
+            line = line.rstrip("/")
+        line = line.lstrip("/")
+        if line:
+            rules.append((line, dir_only, negated))
+    return rules
+
+
+def _matches_gitignore(rel_posix: str, is_dir: bool, rules: List[Tuple[str, bool, bool]]) -> bool:
+    if not rules:
+        return False
+    name = rel_posix.rsplit("/", 1)[-1]
+    if not is_dir and name in SECURITY_CRITICAL_FILES:
+        return False
+    ignored = False
+    for pattern, dir_only, negated in rules:
+        if dir_only and not is_dir:
+            continue
+        matched = (
+            fnmatch.fnmatch(rel_posix, pattern)
+            or fnmatch.fnmatch(name, pattern)
+            or (is_dir and fnmatch.fnmatch(rel_posix + "/", pattern + "/"))
+        )
+        if matched:
+            ignored = not negated
+    return ignored
+
+
+class ScanContext:
+    """Single-walk project file index with symlink protection, .gitignore support, and lazy read caching."""
+
+    def __init__(
+        self,
+        project_path: str,
+        max_file_bytes: int = MAX_FILE_BYTES,
+        respect_gitignore: bool = True,
+    ) -> None:
         root = Path(project_path).resolve()
         if not root.exists() or not root.is_dir():
             raise ValueError(f"المسار غير موجود أو ليس مجلداً: {project_path}")
         self.root: Path = root
         self.max_file_bytes: int = max_file_bytes
+        self.respect_gitignore: bool = respect_gitignore
+        self._gitignore_rules = _load_gitignore_rules(root) if respect_gitignore else []
         self.files: List[FileEntry] = []
         self._by_ext: Dict[str, List[FileEntry]] = {}
         self._by_rel: Dict[str, FileEntry] = {}
@@ -76,25 +142,33 @@ class ScanContext:
 
     def _index(self) -> None:
         for dirpath, dirnames, filenames in os.walk(self.root, followlinks=False):
-            dirnames[:] = [
-                d
-                for d in dirnames
-                if d not in IGNORED_DIRS and not (Path(dirpath) / d).is_symlink()
-            ]
+            kept_dirs: List[str] = []
+            for d in dirnames:
+                dpath = Path(dirpath) / d
+                if d in IGNORED_DIRS or dpath.is_symlink():
+                    continue
+                rel_d = str(dpath.relative_to(self.root)).replace("\\", "/")
+                if self._gitignore_rules and _matches_gitignore(rel_d, True, self._gitignore_rules):
+                    continue
+                kept_dirs.append(d)
+            dirnames[:] = kept_dirs
             for fname in filenames:
                 fpath = Path(dirpath) / fname
                 if fpath.is_symlink():
+                    continue
+                rel = str(fpath.relative_to(self.root))
+                rel_posix = rel.replace("\\", "/")
+                if self._gitignore_rules and _matches_gitignore(rel_posix, False, self._gitignore_rules):
                     continue
                 try:
                     st = fpath.stat()
                 except OSError:
                     continue
-                rel = str(fpath.relative_to(self.root))
                 ext = fpath.suffix.lower()
                 entry = FileEntry(rel_path=rel, abs_path=fpath, ext=ext, size=st.st_size)
                 self.files.append(entry)
                 self._by_ext.setdefault(ext, []).append(entry)
-                self._by_rel[rel.replace("\\", "/")] = entry
+                self._by_rel[rel_posix] = entry
 
     def get_file(self, rel_path: str) -> Optional[FileEntry]:
         """O(1) symlink-safe lookup of an indexed project file by relative path."""

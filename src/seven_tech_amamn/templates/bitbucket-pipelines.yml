@@ -1,0 +1,13 @@
+# Seven Tech Amamn — Bitbucket Pipelines Pre-Release Security Gate
+image: python:3.12-slim
+
+pipelines:
+  default:
+    - step:
+        name: Seven Tech Amamn Security Gate
+        script:
+          - pip install --no-cache-dir seven-tech-amamn
+          - seven-tech-amamn scan --path . --profile production --strict --strict-sca --fail-on High --sarif-out amamn.sarif --json-out amamn-report.json
+        artifacts:
+          - amamn.sarif
+          - amamn-report.json

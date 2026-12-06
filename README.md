@@ -141,6 +141,15 @@ seven-tech-amamn install-hook --path .
 # Incremental Release Gate scan (only changed files vs origin/main, strict mode)
 seven-tech-amamn scan --path . --changed origin/main --jobs 4 --strict --suppressions .amamn-suppressions.json
 
+# Explain any finding with bilingual Vulnerable vs Secure code examples
+seven-tech-amamn explain php-taint-sql-injection --lang en
+
+# Compare two JSON scan reports between releases (introduced vs fixed)
+seven-tech-amamn diff old-report.json new-report.json
+
+# Initialize project with GitHub Actions, GitLab CI, or Bitbucket Pipelines gate
+seven-tech-amamn init --path . --with-ci --ci-provider gitlab
+
 # Compare two CycloneDX SBOMs between releases
 seven-tech-amamn sbom-diff old.cdx.json new.cdx.json
 
