@@ -99,11 +99,40 @@ class _PinnedHTTPHandler(urllib.request.HTTPHandler):
         return self.do_open(_PinnedConn, req)
 
 
+SYSTEM_CA_CANDIDATES = (
+    "/etc/ssl/cert.pem",
+    "/opt/homebrew/etc/openssl@3/cert.pem",
+    "/opt/homebrew/etc/ca-certificates/cert.pem",
+    "/etc/ssl/certs/ca-certificates.crt",
+    "/etc/pki/tls/certs/ca-bundle.crt",
+)
+
+
+def _build_verified_ssl_context() -> ssl.SSLContext:
+    """Create a strictly verified SSLContext, supplementing with OS CA bundle if needed (e.g. macOS)."""
+    ctx = ssl.create_default_context()
+    if ctx.cert_store_stats().get("x509_ca", 0) < 10:
+        for candidate in SYSTEM_CA_CANDIDATES:
+            try:
+                ctx.load_verify_locations(cafile=candidate)
+                if ctx.cert_store_stats().get("x509_ca", 0) >= 10:
+                    break
+            except OSError:
+                continue
+        else:
+            try:
+                import certifi  # type: ignore[import-not-found]
+                ctx.load_verify_locations(cafile=certifi.where())
+            except Exception:
+                pass
+    return ctx
+
+
 class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
     """Connects to the pre-validated pinned IP while keeping TLS SNI = original hostname."""
 
     def __init__(self, allow_localhost: bool = True) -> None:
-        super().__init__(context=ssl.create_default_context())
+        super().__init__(context=_build_verified_ssl_context())
         self.allow_localhost = allow_localhost
 
     def https_open(self, req):
@@ -310,7 +339,7 @@ def audit_http_headers(url: str, timeout: int = 8, allow_localhost: bool = True)
     if parsed.scheme == "https" and parsed.hostname:
         port = parsed.port or 443
         try:
-            ctx = ssl.create_default_context()
+            ctx = _build_verified_ssl_context()
             connect_host = pinned_ip or parsed.hostname
             with socket.create_connection((connect_host, port), timeout=timeout) as sock:
                 with ctx.wrap_socket(sock, server_hostname=parsed.hostname) as ssock:
